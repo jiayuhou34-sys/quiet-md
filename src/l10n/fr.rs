@@ -1704,4 +1704,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("文件过大。最大允许的大小为 4MB。", "Le fichier est trop volumineux. La taille maximale autorisée est de 4MB."),
     ("切换形状种类", "Basculer le type de forme"),
     ("包裹或解除包裹选中内容", "Envelopper ou désenvelopper la sélection"),
+    // the board's element links (board-parity P6; Excalidraw's locales where it has them)
+    ("添加链接", "Ajouter un lien"),
+    ("编辑嵌入链接", "Editer le lien intégrable"),
+    ("复制此对象的链接", "Copier le lien vers un objet"),
+    ("链接与嵌入", "Lier & intégrer"),
+    ("在画布上找不到链接的对象。", "L'objet lié n'a pas été trouvé sur le canvas."),
+    ("在此处输入或粘贴您的链接", "Tapez ou collez votre lien ici"),
+    ("未设定链接", "Aucun lien défini"),
+    ("链接到对象", "Lien vers un objet"),
+    ("前往目标元素", "Aller à l'élément cible"),
+    ("点击画布上的形状或粘贴链接。", "Cliquez sur une forme sur le canvas ou collez un lien."),
+    ("这个画板不在文档库里，无法生成链接", "Ce tableau n’est pas dans la bibliothèque, il n’a donc pas de lien"),
+    ("已打开文档，但找不到链接的对象：它可能已被删除", "Document ouvert, mais l’objet lié est introuvable : il a peut-être été supprimé"),
 ];

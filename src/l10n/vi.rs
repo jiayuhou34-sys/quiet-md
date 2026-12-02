@@ -1705,4 +1705,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("文件过大。最大允许的大小为 4MB。", "Tệp tin quá lớn. Dung lượng tối đa cho phép là 4MB."),
     ("切换形状种类", "Chuyển loại hình"),
     ("包裹或解除包裹选中内容", "Bao hoặc bỏ bao vùng chọn"),
+    // the board's element links (board-parity P6; Excalidraw's locales where it has them)
+    ("添加链接", "Thêm liên kết"),
+    ("编辑嵌入链接", "Chỉnh sửa liên kết nhúng"),
+    ("复制此对象的链接", "Sao chép liên kết tới đối tượng"),
+    ("链接与嵌入", "Liên kết & nhúng"),
+    ("在画布上找不到链接的对象。", "Không tìm thấy đối tượng liên kết trên vùng vẽ."),
+    ("在此处输入或粘贴您的链接", "Nhập hoặc dán liên kết vào đây"),
+    ("未设定链接", "Chưa đặt liên kết"),
+    ("链接到对象", "Liên kết đến đối tượng"),
+    ("前往目标元素", "Đi tới phần tử đích"),
+    ("点击画布上的形状或粘贴链接。", "Nhấp vào một hình trên vùng vẽ hoặc dán liên kết."),
+    ("这个画板不在文档库里，无法生成链接", "Bảng này không nằm trong thư viện nên không có liên kết"),
+    ("已打开文档，但找不到链接的对象：它可能已被删除", "Đã mở tài liệu nhưng không tìm thấy đối tượng được liên kết: có thể nó đã bị xóa"),
 ];

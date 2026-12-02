@@ -35,6 +35,14 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             return;
         }
         BoardAction::ShowHelp => { me.help = !me.help; cx.notify(); return; }
+        BoardAction::Link => { me.finish_pending(window, cx); return super::links::edit(me, window, cx); }
+        BoardAction::CopyElementLink => return super::links::copy_element_link(me, cx),
+        BoardAction::LinkToElement => {
+            if !super::links::can_link_to_element(me) { return; }
+            me.finish_pending(window, cx);
+            let id = me.selected_elements()[0].id.clone();
+            return super::links::open_dialog(me, &id, window, cx);
+        }
         _ => {}
     }
     let m = me.m.clone();
@@ -123,7 +131,8 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::FreedrawMode(v) => action_change_freedraw_mode(&els, &app, v),
         BoardAction::Arrowhead(end, h) => action_change_arrowhead(&els, &app, if end == End::Start { StartOrEnd::Start } else { StartOrEnd::End }, h),
         BoardAction::ArrowType(t) => action_change_arrow_type(&els, &app, t),
-        BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection | BoardAction::ShowHelp => unreachable!(),
+        BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection | BoardAction::ShowHelp
+            | BoardAction::Link | BoardAction::CopyElementLink | BoardAction::LinkToElement => unreachable!(),
         BoardAction::ToggleGrid => {
             let mut a = app.clone();
             a.grid_mode_enabled = !a.grid_mode_enabled;
@@ -321,7 +330,7 @@ fn history(me: &mut BoardView, undo: bool, cx: &mut Context<BoardView>) {
 
 /// Writes text where the next paste reads it: the harness's stand-in
 /// clipboard when a script set one, else the system clipboard.
-fn write_clipboard(text: String, cx: &mut Context<BoardView>) {
+pub(crate) fn write_clipboard(text: String, cx: &mut Context<BoardView>) {
     let mut fake = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap();
     if let Some(f) = fake.as_mut() {
         *f = crate::clipboard::FakeClipboard { text, ..Default::default() };
@@ -535,7 +544,7 @@ use crate::design::ToastTone as Tone;
 use crate::settings::tr;
 
 /// A toast over the board (`appState.toast`, an `errorMessage` as `Tone::Error`).
-fn toast(tone: Tone, msg: &str, cx: &mut Context<BoardView>) { cx.emit(super::BoardEvent::Toast(tone, msg.to_string())); }
+pub(crate) fn toast(tone: Tone, msg: &str, cx: &mut Context<BoardView>) { cx.emit(super::BoardEvent::Toast(tone, msg.to_string())); }
 
 /// ⇧⌘> / ⇧⌘<.
 pub fn font_step(me: &mut BoardView, bigger: bool, window: &mut Window, cx: &mut Context<BoardView>) {

@@ -100,13 +100,62 @@ impl Editor {
                 let (ws, tone, msg) = (window.root::<crate::app::Workspace>().flatten(), *tone, msg.clone());
                 cx.defer(move |cx| { if let Some(ws) = ws { ws.update(cx, |ws, cx| ws.show_toast_kind(tone, &msg, cx)); } });
             }
+            // a link out of the board: the window follows it (`quietmd://`, or relative to this file)
+            BoardEvent::OpenLink(url) => {
+                let (ws, handle, url) = (window.root::<crate::app::Workspace>().flatten(), window.window_handle(), url.clone());
+                cx.defer(move |cx| {
+                    let Some(ws) = ws else { return };
+                    let _ = handle.update(cx, |_, window, cx| ws.update(cx, |ws, cx| {
+                        if url.to_ascii_lowercase().starts_with(&format!("{}:", fdl_core::app_url::SCHEME)) { ws.open_link(&url, window, cx) } else { ws.open_relative(&url, window, cx) }
+                    }));
+                });
+            }
         });
+        let place = self.link_place(id, cx.weak_entity(), window);
+        view.update(cx, |v, _| v.set_link_place(place));
         self.boards.saved_once = false;
         self.menu = None;
         self.slash = None;
         view.update(cx, |v, cx| v.focus(window, cx));
         self.boards.open = Some((id, view, sub));
         cx.notify();
+    }
+
+    /// Where board `block` is in the library, asked when one of its element links is made
+    /// or followed: the window's document, and the block's ref (none for a standalone file).
+    fn link_place(&self, block: BlockId, me: WeakEntity<Self>, window: &Window) -> crate::board::links::PlaceFn {
+        let (ws, file) = (window.root::<crate::app::Workspace>().flatten().map(|w| w.downgrade()), self.board_file);
+        Rc::new(move |cx: &App| {
+            let doc = ws.as_ref()?.upgrade()?.read(cx).current.clone()?;
+            let block = if file { None } else { me.upgrade().and_then(|e| fdl_core::block_ref::pin_of(&e.read(cx).core.doc, block)) };
+            Some(fdl_core::board::element_link::BoardPlace { top: None, doc, block })
+        })
+    }
+
+    /// A link to element (or group) `element` (`quietmd://open?…&element=`): the
+    /// board that has it opens over the document and shows it, selected. `block`:
+    /// the board the link named, taken when it has the element; else the first
+    /// board that does (the block may have moved). False when none has it.
+    pub fn show_board_element(&mut self, block: Option<&str>, element: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let has = |bd: &Board| bd.elements.iter().any(|e| e.id == element || e.group_ids.iter().any(|g| g == element));
+        let boards: Vec<(BlockId, Arc<Board>)> = self.core.units().iter().filter_map(|u| match self.core.block(u.id).map(|b| &b.kind) { Some(BlockKind::Board(bd)) => Some((u.id, bd.clone())), _ => None }).collect();
+        // the open board as it is now (it saves as it goes, but a text being typed hasn't)
+        let live = |id: BlockId, bd: &Arc<Board>| self.boards.open.as_ref().filter(|o| o.0 == id).map(|o| o.1.read(cx).board()).unwrap_or_else(|| bd.clone());
+        let named = block.and_then(|b| fdl_core::block_ref::locate(&self.core.doc, b));
+        let Some(target) = named.and_then(|n| boards.iter().find(|b| b.0 == n && has(&live(b.0, &b.1)))).or_else(|| boards.iter().find(|b| has(&live(b.0, &b.1)))).map(|b| b.0) else { return false };
+        if self.boards.open.as_ref().is_none_or(|o| o.0 != target) {
+            if let Some((_, view, _)) = self.boards.open.as_ref() {
+                let view = view.clone();
+                view.update(cx, |v, cx| v.finish_pending(window, cx));
+                let board = view.read(cx).board();
+                // (not `close_board`: a standalone file would be left)
+                if let Some((id, ..)) = self.boards.open.take() && self.core.set_board(id, Arc::unwrap_or_clone(board), self.boards.saved_once) { self.changed_preserving_viewport(window, cx); }
+            }
+            self.open_board(target, window, cx);
+        }
+        let Some(view) = self.board_view() else { return false };
+        view.update(cx, |v, cx| v.go_to_element(element, cx));
+        true
     }
 
     /// A standalone 画板: open its board at once (the file holds just the one).

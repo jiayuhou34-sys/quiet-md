@@ -4,7 +4,8 @@
 //! the texts, the text tool's hover, the cursor, the text being edited; the
 //! last element's box, 显示提示, the cursor hint, the unlock popup's id,
 //! whether the view is off the content and the scroll bars; for
-//! board_wrap.py each selected element's corners), read back by the script.
+//! board_wrap.py each selected element's corners; the element links:
+//! board_links.py), read back by the script.
 use super::*;
 use crate::app::Workspace;
 
@@ -39,8 +40,8 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
         Some(H::Arrow(_, a)) => format!("arrow:{a:?}") };
     let edit = me.text.as_ref().map(|t| word(&t.field.read(cx).text)).unwrap_or("-".into());
     let sizes: Vec<String> = me.scene.non_deleted_elements().filter(|e| !e.is_text()).map(|e| format!("{:?}/{:.0}x{:.0}", e.ty(), e.width, e.height)).collect();
-    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} texts=[{}] hover={hover} cursor={:?} edit={edit} shapes=[{}] font={} {aids}",
+    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} texts=[{}] hover={hover} cursor={:?} edit={edit} shapes=[{}] font={} {aids} {}",
         a.active_tool.ty, a.active_tool.locked, a.current_item_arrow_type, vp.zoom, vp.scroll_x, vp.scroll_y,
         me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability, texts.join(" "), me.hover_cursor, sizes.join(" "),
-        me.scene.non_deleted_elements().filter_map(|e| e.text()).map(|t| format!("{:.0}", t.font_size)).collect::<Vec<_>>().join(","));
+        me.scene.non_deleted_elements().filter_map(|e| e.text()).map(|t| format!("{:.0}", t.font_size)).collect::<Vec<_>>().join(","), crate::board::links::state(me, cx));
 }

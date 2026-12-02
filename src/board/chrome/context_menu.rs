@@ -2,7 +2,7 @@
 //! actions' `contextItemLabel` / `predicate`, `ContextMenu.tsx`,
 //! `ContextMenu.scss` and `actions/shortcuts.ts` @ 3a317b5: the canvas menu
 //! and the element menu, in upstream order, with the items we have (no
-//! library, links, zen / view / minimap mode, stats). Separators collapse when
+//! library, zen / view / minimap mode, stats). Separators collapse when
 //! the items between them are all hidden, as upstream's. Looks: the app's
 //! menu (`design::Popover`, `MenuItem`): the shortcut at the end, Delete
 //! destructive, toggles that are on checked; a keyboard menu
@@ -13,6 +13,8 @@ use crate::board::action::{BoardAction, Layer};
 use crate::board::text::{can_bind_text, can_unbind_text, can_wrap_text_in_container};
 use crate::board::actions::{can_group, can_toggle_element_lock, can_ungroup, can_unlock_all_elements, can_wrap_selection_in_frame, is_single_frame_selected, should_lock, wrap_selection_removes_frame};
 use crate::board::selection::{get_selected_elements, SelectedOpts};
+use crate::board::element_link::can_create_link_from_elements;
+use crate::board::hyperlink::{LinkLabel, can_edit_link, get_context_menu_label};
 use crate::settings::tr;
 use crate::design::{MenuItem, MenuSeparator, Popover};
 
@@ -26,6 +28,11 @@ fn pictures(text: bool) -> Vec<Item> {
     let mut v = vec![row(tr("复制为 PNG 到剪贴板", "Copy to clipboard as PNG"), Some("Shift+Alt+C"), BoardAction::CopyAsPng), row(tr("复制为 SVG 到剪贴板", "Copy to clipboard as SVG"), None, BoardAction::CopyAsSvg)];
     if text { v.push(row(tr("复制文本到剪贴板", "Copy to clipboard as text"), None, BoardAction::CopyText)); }
     v
+}
+
+/// `labels.link.*`, as `getContextMenuLabel` picks.
+pub(crate) fn link_label(l: LinkLabel) -> &'static str {
+    match l { LinkLabel::Create => tr("添加链接", "Add link"), LinkLabel::Edit => tr("编辑链接", "Edit link"), LinkLabel::EditEmbed => tr("编辑嵌入链接", "Edit embeddable link") }
 }
 
 pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<BoardView>) -> Option<AnyElement> {
@@ -90,6 +97,10 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
             Item::Sep]);
         // `actionToggleLinearEditor`'s predicate: not while editing
         if single_linear && !editing_line { v.push(row(line_label, None, BoardAction::ToggleLinearEditor)); }
+        // `actionLink` (its label as `getContextMenuLabel`), `actionCopyElementLink`
+        v.push(Item::Sep);
+        if can_edit_link(&selected) { v.push(row(link_label(get_context_menu_label(&selected)), Some("CtrlOrCmd+K"), BoardAction::Link)); }
+        if can_create_link_from_elements(&selected) { v.push(row(tr("复制此对象的链接", "Copy link to object"), None, BoardAction::CopyElementLink)); }
         v.extend([Item::Sep, row(tr("创建副本", "Duplicate"), Some("CtrlOrCmd+D"), BoardAction::Duplicate)]);
         if can_toggle_element_lock(elements, a) { v.push(row(if lock { tr("锁定", "Lock") } else { tr("解除锁定", "Unlock") }, Some("CtrlOrCmd+Shift+L"), BoardAction::ToggleLock)); }
         v.extend([Item::Sep, row(tr("删除", "Delete"), Some("Delete"), BoardAction::Delete)]);
