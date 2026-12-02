@@ -25,12 +25,17 @@ actions!(board, [
 ]);
 
 pub fn bind_keys(cx: &mut App) {
-    let c = Some("Board && !TextField");
+    // the chrome's keyboard menus and dialogs keep their keys (Esc, ↩, the arrows, letters); a
+    // focused control in the chrome (a tool, an option, a colour, the opacity) its ↩, Esc and
+    // arrows (`nav`), an open colour picker its ⇧1–5 (`pick`)
+    let c = Some("Board && !TextField && !Menu && !Dialog");
+    let nav = Some("Board && !TextField && !Menu && !Dialog && !Button && !Slider && !ColorPicker && !IconPicker");
+    let pick = Some("Board && !TextField && !Menu && !Dialog && !ColorPicker");
     // Written for the Mac; `shortcuts::pc_binding` turns cmd into ctrl elsewhere.
     cx.bind_keys([
-        KeyBinding::new("escape", Escape, c),
-        KeyBinding::new("enter", Enter, c),
-        KeyBinding::new("cmd-enter", Enter, c),
+        KeyBinding::new("escape", Escape, nav),
+        KeyBinding::new("enter", Enter, nav),
+        KeyBinding::new("cmd-enter", Enter, nav),
         KeyBinding::new("cmd-z", Undo, c),
         KeyBinding::new("cmd-shift-z", Redo, c),
         KeyBinding::new("cmd-y", Redo, c),
@@ -61,11 +66,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd--", ZoomOut, c),
         KeyBinding::new("shift--", ZoomOut, c),
         KeyBinding::new("cmd-0", ResetZoom, c),
-        KeyBinding::new("shift-0", ResetZoom, c),
-        KeyBinding::new("shift-1", ZoomToFit, c),
-        KeyBinding::new("shift-!", ZoomToFit, c),
-        KeyBinding::new("shift-2", ZoomToSelection, c),
-        KeyBinding::new("shift-@", ZoomToSelection, c),
+        KeyBinding::new("shift-0", ResetZoom, pick),
+        KeyBinding::new("shift-1", ZoomToFit, pick),
+        KeyBinding::new("shift-!", ZoomToFit, pick),
+        KeyBinding::new("shift-2", ZoomToSelection, pick),
+        KeyBinding::new("shift-@", ZoomToSelection, pick),
         KeyBinding::new("shift-?", Help, c),
         KeyBinding::new("?", Help, c),
         KeyBinding::new("cmd-shift-up", AlignTop, c),
@@ -76,14 +81,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift->", FontBigger, c),
         KeyBinding::new("cmd-shift-,", FontSmaller, c),
         KeyBinding::new("cmd-shift-<", FontSmaller, c),
-        KeyBinding::new("left", NudgeLeft, c),
-        KeyBinding::new("right", NudgeRight, c),
-        KeyBinding::new("up", NudgeUp, c),
-        KeyBinding::new("down", NudgeDown, c),
-        KeyBinding::new("shift-left", NudgeLeftBig, c),
-        KeyBinding::new("shift-right", NudgeRightBig, c),
-        KeyBinding::new("shift-up", NudgeUpBig, c),
-        KeyBinding::new("shift-down", NudgeDownBig, c),
+        KeyBinding::new("left", NudgeLeft, nav),
+        KeyBinding::new("right", NudgeRight, nav),
+        KeyBinding::new("up", NudgeUp, nav),
+        KeyBinding::new("down", NudgeDown, nav),
+        KeyBinding::new("shift-left", NudgeLeftBig, nav),
+        KeyBinding::new("shift-right", NudgeRightBig, nav),
+        KeyBinding::new("shift-up", NudgeUpBig, nav),
+        KeyBinding::new("shift-down", NudgeDownBig, nav),
         KeyBinding::new("cmd-left", FlowLeft, c),
         KeyBinding::new("cmd-right", FlowRight, c),
         KeyBinding::new("cmd-up", FlowUp, c),
@@ -167,9 +172,12 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
 }
 
 /// Tool keys (`findShapeByKey`) and Q (tool lock), with no modifiers but
-/// Shift for digits' symbols, on the board itself.
+/// Shift for digits' symbols, on the board itself or one of its chrome's
+/// buttons and sliders (upstream's keys are the document's; not while a text
+/// field, a menu, a dialog or a picker has them).
 fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
-    if !me.focus.is_focused(window) || me.text.is_some() { return; }
+    let chrome = || !window.context_stack().iter().any(|c| ["TextField", "Menu", "Dialog", "ColorPicker", "IconPicker"].iter().any(|k| c.contains(k)));
+    if !(me.focus.is_focused(window) || chrome()) || me.text.is_some() { return; }
     if super::chrome::color_picker::hotkey(me, ev, window, cx) { cx.stop_propagation(); return; }
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();

@@ -55,7 +55,7 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::CopyAsPng => { copy_picture(me, true, cx); return; }
         BoardAction::Cut => { copy(me, cx); action_delete_selected(&els, &app, false) }
         BoardAction::Paste => { paste(me, false, window, cx); return; }
-        BoardAction::CopyStyles => { me.copied_styles = action_copy_styles(&els, &app); return; }
+        BoardAction::CopyStyles => { me.copied_styles = action_copy_styles(&els, &app); toast(Tone::Info, tr("样式已拷贝。", "Copied styles."), cx); return; }
         BoardAction::PasteStyles => action_paste_styles(&els, &app, &me.copied_styles.clone(), &*m, &hooks),
         BoardAction::Group => action_group(&els, &app),
         BoardAction::Ungroup => action_ungroup(&els, &app),
@@ -291,7 +291,7 @@ fn copy_picture(me: &mut BoardView, png: bool, cx: &mut Context<BoardView>) {
         let _ = this.update(cx, |me, cx| {
             write_picture(me, &bd, png, cx);
             if crate::font_downloads::font(XL).is_none() {
-                cx.emit(super::BoardEvent::Toast(crate::settings::tr("中文手写字体还没下载好，已用系统字体代替", "The CJK handwriting font isn't downloaded yet, so the system font was used.").into()));
+                cx.emit(super::BoardEvent::Toast(crate::design::ToastTone::Info, crate::settings::tr("中文手写字体还没下载好，已用系统字体代替", "The CJK handwriting font isn't downloaded yet, so the system font was used.").into()));
             }
         });
     }).detach();
@@ -312,12 +312,19 @@ fn write_picture(me: &mut BoardView, bd: &crate::whiteboard::Board, png: bool, c
     };
     let scene = super::json::serialize_as_json(&bd.elements, &bd.app, &bd.files, crate::whiteboard::FILE_SOURCE);
     let svg = bd.svg(&*me.m, &href);
+    // `toast.copyToClipboardAsPng` / `…AsSvg`: the selection or the canvas, in the light look (ours always)
+    let sel = !me.app.selected_element_ids.is_empty();
     if !png {
         let svg = svg.replacen("<metadata></metadata>", &format!("<metadata>{}</metadata>", super::encode::encode_svg_base64_payload(&scene)), 1);
         write_clipboard(svg, cx);
+        toast(Tone::Info, if sel { tr("已将所选项作为 SVG 复制到剪贴板（浅色模式）", "Copied selection to clipboard as SVG (Light mode)") } else { tr("已将画布作为 SVG 复制到剪贴板（浅色模式）", "Copied canvas to clipboard as SVG (Light mode)") }, cx);
         return;
     }
-    let Some(bytes) = rasterize(&svg, 2.).and_then(|p| super::encode::encode_png_metadata(&p, &scene).ok()) else { return };
+    let Some(bytes) = rasterize(&svg, 2.).and_then(|p| super::encode::encode_png_metadata(&p, &scene).ok()) else {
+        // `errors.copyToSystemClipboardFailed`
+        return toast(Tone::Error, tr("无法复制到剪贴板。", "Couldn't copy to clipboard."), cx);
+    };
+    toast(Tone::Info, if sel { tr("已将所选项作为 PNG 复制到剪贴板（浅色模式）", "Copied selection to clipboard as PNG (Light mode)") } else { tr("已将画布作为 PNG 复制到剪贴板（浅色模式）", "Copied canvas to clipboard as PNG (Light mode)") }, cx);
     let img = Image::from_bytes(ImageFormat::Png, bytes);
     let mut fake = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap();
     if let Some(f) = fake.as_mut() {
@@ -403,9 +410,11 @@ pub fn paste(me: &mut BoardView, plain: bool, window: &mut Window, cx: &mut Cont
                 insert_scene(me, &s.elements, Some(&s.files), at, false, cx);
                 return;
             }
-            let imgs: Vec<(Vec<u8>, String, Option<String>)> = ix.into_iter().filter_map(|i| images.get(i)).filter_map(|img| {
+            let imgs: Vec<(Vec<u8>, String, Option<String>)> = ix.iter().filter_map(|i| images.get(*i)).filter_map(|img| {
                 crate::editor::image::clipboard_image_data(img).ok().map(|(b, ext)| (b.into_owned(), ext.to_string(), None))
             }).collect();
+            // `errors.imageInsertError`: none of them could be read
+            if imgs.is_empty() && !ix.is_empty() { return toast(Tone::Error, tr("无法插入图像。请稍后再试……", "Couldn't insert image. Try again later..."), cx); }
             super::tools::image::insert_images(me, imgs, at, window, cx);
         }
         PasteContent::Text(t) => paste_text(me, &t, plain, at, cx),
@@ -434,7 +443,20 @@ fn paste_text(me: &mut BoardView, t: &str, plain: bool, at: [f64; 2], cx: &mut C
     super::tools::selection::select_only(me, &ids, false);
     me.app.active_tool = update_active_tool(&me.app, ToolType::Selection);
     me.commit(Some(CaptureUpdateAction::Immediately), cx);
+    // `toast.pasteAsSingleElement`, once a run (`PLAIN_PASTE_TOAST_SHOWN`)
+    if !plain && ids.len() > 1 && !PLAIN_PASTE_TOAST_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let k = super::chrome::shortcut("CtrlOrCmd+Shift+V");
+        cx.emit(super::BoardEvent::Toast(Tone::Info, crate::localized_format!("使用 {} 粘贴为单个元素，或粘贴到现有的文本编辑器里", "Use {} to paste as a single element, or paste into an existing text editor", k)));
+    }
 }
+
+static PLAIN_PASTE_TOAST_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+use crate::design::ToastTone as Tone;
+use crate::settings::tr;
+
+/// A toast over the board (`appState.toast`, an `errorMessage` as `Tone::Error`).
+fn toast(tone: Tone, msg: &str, cx: &mut Context<BoardView>) { cx.emit(super::BoardEvent::Toast(tone, msg.to_string())); }
 
 /// ⇧⌘> / ⇧⌘<.
 pub fn font_step(me: &mut BoardView, bigger: bool, window: &mut Window, cx: &mut Context<BoardView>) {

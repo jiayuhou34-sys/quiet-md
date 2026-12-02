@@ -5,7 +5,8 @@
 //! library, links, zen / view / minimap mode, stats). Separators collapse when
 //! the items between them are all hidden, as upstream's. Looks: the app's
 //! menu (`design::Popover`, `MenuItem`): the shortcut at the end, Delete
-//! destructive, toggles that are on checked.
+//! destructive, toggles that are on checked; a keyboard menu
+//! (`Popover::keyboard`).
 
 use super::*;
 use crate::board::action::{BoardAction, Layer};
@@ -91,7 +92,11 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
         v
     };
 
+    // a keyboard menu: opened by the pointer it takes the keys from the board (↓ to the first row,
+    // the arrows, ↩, Esc), and gives them back once shut (`focus::restore`), so V, R … work again
+    let board = cx.entity().downgrade();
     let mut menu = eat(Popover::new("board-context-menu").menu().w(px(crate::design::menu_w::SM)))
+        .keyboard(move |_, cx| { let _ = board.update(cx, |me, cx| me.close_context_menu(cx)); })
         .on_mouse_down_out(cx.listener(|me, _, _, cx| me.close_context_menu(cx)));
     let (mut pending_sep, mut any) = (false, false);
     for (i, it) in items.into_iter().enumerate() {
@@ -108,5 +113,5 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
             }
         }
     }
-    Some(deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(4).into_any_element())
+    Some(deferred(anchored().position(pos).snap_to_window_with_margin(px(crate::design::menu::EDGE)).child(menu)).with_priority(4).into_any_element())
 }

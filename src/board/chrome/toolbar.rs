@@ -6,14 +6,17 @@
 //! `design::Toolbar` of `Toggle`s (the active tool pressed) with Nucleo's
 //! icons, `ButtonGroupSeparator`s, the dropdown a `Popover` menu hung 4 under
 //! the bar. Differs: no pen mode, laser, embed, draw-to-shape, bucket fill or
-//! "Generate" items.
+//! "Generate" items. The keyboard: the lock, the tools and "more tools" are
+//! three tab stops; the tools are a `ToggleGroup` whose arrows pick the tool
+//! (upstream's `<input type="radio">`s), the keys staying on the bar; the
+//! dropdown is a keyboard menu.
 
 use super::*;
 use super::menu::{dropdown, dropdown_item};
 use super::tip::ExTip;
 use crate::board::action::{BoardAction, Tool};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD};
-use crate::design::{ButtonGroupSeparator, Toggle};
+use crate::design::{ButtonGroupSeparator, Toggle, ToggleGroup};
 use crate::settings::tr;
 
 /// The main row, in upstream order.
@@ -80,7 +83,8 @@ fn tool_button(me: &BoardView, t: Tool, cx: &mut Context<BoardView>) -> Toggle {
         // the hand hides its key (`hideKeyBinding`)
         .when_some(tool_letter(t).filter(|_| t != Tool::Hand), |d, k| d.child(keybinding(k)))
         .ex_tip(tool_label(t), tool_shortcut(t).as_deref())
-        .on_click(cx.listener(move |me, _, window, cx| me.set_tool(t, window, cx)))
+        // a click gives the keys to the board; ↩ or space on the tool keeps them on the bar
+        .on_click(cx.listener(move |me, ev: &ClickEvent, window, cx| if matches!(ev, ClickEvent::Keyboard(_)) { me.pick_tool(t, window, cx) } else { me.set_tool(t, window, cx) }))
 }
 
 /// `ExtraToolsDropdown`: the trigger shows the chosen extra tool, else the dots;
@@ -93,7 +97,7 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
         .when(!open, |d| d.ex_tip(tr("更多工具", "More tools"), None))
         .on_click(cx.listener(|_, _, _, cx| { let open = pop(cx) == Some(Pop::ExtraTools); set_pop(if open { None } else { Some(Pop::ExtraTools) }, cx) }));
     if !open { return (trigger, None); }
-    let mut menu = dropdown("board-extra-tools-menu");
+    let mut menu = dropdown("board-extra-tools-menu").keyboard(close_pop(cx));
     for t in EXTRA {
         let k = match t { Tool::Image => Some("9".to_string()), Tool::Frame => Some("F".to_string()), _ => None };
         menu = menu.child(dropdown_item(("board-extra-tool", t as usize), Some(tool_icon_name(t)), tool_label(t), k, tool == t)
@@ -111,8 +115,10 @@ pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoEl
         .ex_tip(&format!("{} — Q", tr("绘制后保持所选的工具栏状态", "Keep selected tool active after drawing")), None)
         .on_click(cx.listener(|me, _, window, cx| me.run(BoardAction::ToggleToolLock, window, cx)));
     let (more, menu) = extra_tools(me, cx);
-    let mut tb = bar("board-toolbar").child(lock).child(ButtonGroupSeparator::new());
-    for t in MAIN { tb = tb.child(tool_button(me, t, cx)); }
-    let tb = tb.child(ButtonGroupSeparator::new()).child(more).overlays(menu);
+    let board = cx.entity().downgrade();
+    let tools = ToggleGroup::new("board-tools").children(MAIN.map(|t| tool_button(me, t, cx)))
+        .on_move(move |i, window, cx| { let _ = board.update(cx, |me, cx| me.pick_tool(MAIN[i], window, cx)); });
+    let tb = bar("board-toolbar").child(lock).child(ButtonGroupSeparator::new()).child(tools)
+        .child(ButtonGroupSeparator::new()).child(more).overlays(menu);
     div().absolute().top(px(style::TOP_PADDING)).left_0().right_0().flex().justify_center().child(tb)
 }

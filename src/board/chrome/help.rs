@@ -4,14 +4,17 @@
 //! editor; two columns), each row a label and its keys with "or" between.
 //! Looks: a `design::Dialog` (closable, 960 wide, its body scrolling) over the
 //! board's `scrim()`, each group a `Card` of rows parted by `Separator`s, the
-//! keys `design::Kbd`s; the confirmation `Dialog::alert` with outline Cancel
-//! and destructive Confirm.
+//! keys `design::Kbd`s in an `Item`; the confirmation `Dialog::alert` with
+//! outline Cancel and destructive Confirm. Both hold the keyboard while open
+//! (`Dialog::keys`: Tab stays inside, Esc closes); the confirmation's focus
+//! starts on Cancel, so ↩ cancels (Radix's AlertDialog, as the app's other
+//! destructive confirmations).
 //! Differs: no header links (docs, blog, GitHub, YouTube); only the
 //! shortcuts the board has, plus 退出画板 (Esc).
 
 use super::*;
 use crate::board::action::{BoardAction, Tool};
-use crate::design::{Button, Card, Dialog, Kbd, Separator};
+use crate::design::{Button, Card, Dialog, DialogFocus, Item, Kbd, Separator};
 use crate::settings::tr;
 
 /// A row: the label and its alternatives, each a `+`-joined key list
@@ -112,9 +115,9 @@ fn island_rows(caption: &'static str, rows: Vec<Row>) -> Div {
             let parts: Vec<String> = if let Some(s) = alt.strip_suffix("++") { s.split('+').map(str::to_string).chain(std::iter::once("+".to_string())).collect() } else { alt.split('+').map(str::to_string).collect() };
             for p in parts { keys = keys.child(key(&p)); }
         }
-        list = list.child(div().min_h(px(36.)).flex().items_center().justify_between().gap(px(8.)).px(px(12.)).py(px(6.))
-            // a long label wraps, the keys keep their room (a narrow board, English)
-            .child(div().flex_1().min_w_0().child(label)).child(keys));
+        // a long label wraps, the keys keep their room (a narrow board, English)
+        // (compact: upstream's rows, not a settings card's)
+        list = list.child(Item::new(label).min_h(px(36.)).px(px(12.)).py(px(6.)).gap(px(8.)).child(keys));
         if i + 1 < n { list = list.child(Separator::new()); }
     }
     div().flex().flex_col().gap(px(g.label_gap)).child(div().text_color(design::color::muted_foreground()).child(caption)).child(list)
@@ -130,7 +133,7 @@ fn modal(id: &'static str, dialog: Dialog, outside: bool, on_close: impl Fn(&mut
         .child(dialog.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_scroll(|_, _, cx| cx.stop_propagation()))).with_priority(5)
 }
 
-pub(crate) fn render(window: &mut Window, cx: &mut Context<BoardView>) -> impl IntoElement {
+pub(crate) fn render(focus: &DialogFocus, window: &mut Window, cx: &mut Context<BoardView>) -> impl IntoElement {
     let wide = window.viewport_size().width >= px(1024.);
     let islands = if wide {
         div().flex().items_start().gap(px(24.))
@@ -143,17 +146,20 @@ pub(crate) fn render(window: &mut Window, cx: &mut Context<BoardView>) -> impl I
     // as tall as it is, up to what the window leaves; the rest scrolls
     let body = design::scroll::make_room(div().id("board-help-body").flex_initial().min_h_0().overflow_y_scroll().track_scroll(&handle).child(islands)
         .child(design::scroll::bar("board-help", &handle, 0.)), "board-help", 0.);
+    let board = cx.entity().downgrade();
     let dialog = Dialog::new("board-help-dialog").title(tr("帮助", "Help")).description(tr("快捷键列表", "Keyboard shortcuts"))
+        .keys(focus, move |_, cx| { let _ = board.update(cx, |me, cx| me.set_help_open(false, cx)); }, None::<fn(&mut Window, &mut App)>)
         .closable(cx.listener(|me, _, _, cx| me.set_help_open(false, cx))).w(px(960.)).max_w_full().max_h_full().child(body);
     modal("board-help-dialog", dialog, true, |me, cx| me.set_help_open(false, cx), cx)
 }
 
 /// `ConfirmDialog` for `actionClearCanvas`: the question, then Cancel and
 /// Confirm (destructive).
-pub(crate) fn clear_canvas(_window: &mut Window, cx: &mut Context<BoardView>) -> impl IntoElement {
+pub(crate) fn clear_canvas(focus: &DialogFocus, _window: &mut Window, cx: &mut Context<BoardView>) -> impl IntoElement {
     let footer = div().flex().justify_end().gap(px(8.))
-        .child(Button::outline("board-clear-cancel").label(tr("取消", "Cancel")).on_click(cx.listener(|_, _, _, cx| set_pop(None, cx))))
+        .child(Button::outline("board-clear-cancel").label(tr("取消", "Cancel")).autofocus().on_click(cx.listener(|_, _, _, cx| set_pop(None, cx))))
         .child(Button::destructive("board-clear-confirm").label(tr("确定", "Confirm")).on_click(cx.listener(|me, _, window, cx| { set_pop(None, cx); me.run(BoardAction::ClearCanvas, window, cx) })));
-    let dialog = Dialog::alert("board-clear-dialog").title(tr("清除画布", "Clear canvas")).description(tr("这将会清除整个画布。您是否要继续?", "This will clear the whole canvas. Are you sure?")).footer(footer);
+    let dialog = Dialog::alert("board-clear-dialog").title(tr("清除画布", "Clear canvas")).description(tr("这将会清除整个画布。您是否要继续?", "This will clear the whole canvas. Are you sure?")).footer(footer)
+        .keys(focus, close_pop(cx), None::<fn(&mut Window, &mut App)>);
     modal("board-clear-dialog", dialog, false, |_, cx| set_pop(None, cx), cx)
 }
