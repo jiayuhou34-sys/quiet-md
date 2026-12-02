@@ -167,6 +167,10 @@ pub struct BoardView {
     /// The hint beside the pointer, and when one last showed (`chrome::hints`).
     pub(crate) cursor_hint: Option<chrome::hints::CursorHintShown>,
     pub(crate) cursor_hint_at: Option<web_time::Instant>,
+    /// W's memory of the containers an unwrap removed (`AppWrap`).
+    pub(crate) wrap: actions::WrapMemory,
+    /// The open shape-switch popup (`convertElementTypePopupAtom`).
+    pub(crate) convert: Option<chrome::convert::Open>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -209,6 +213,7 @@ impl BoardView {
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
+            wrap: Default::default(), convert: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -448,6 +453,8 @@ impl BoardView {
         if let Some(a) = action { self.store.schedule_action(a); }
         let incs = self.store.commit(Some(self.scene.elements_including_deleted()), Some(&self.app));
         self.history.record_increments(&incs);
+        // another selection: W makes new containers again
+        self.wrap.observe(&self.app.selected_element_ids);
         let v = self.scene_version();
         if v != self.saved {
             self.saved = v;
@@ -506,6 +513,7 @@ impl Render for BoardView {
         let labels = frame_name::labels(self, window);
         let frame_name = frame_name::element(self, cx);
         let unlock = chrome::unlock::render(self, cx);
+        let convert = chrome::convert::render(self, cx);
         let me = cx.entity();
         let chrome = self.chrome.get_or_insert_with(|| cx.new(|cx| chrome::ChromeView::new(&me, cx))).clone();
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
@@ -524,7 +532,7 @@ impl Render for BoardView {
             .child(canvas_el)
             // frame names (and the rename field) stay inside the board: a
             // frame scrolled off the left edge would put its name over the sidebar
-            .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(labels).children(frame_name).children(unlock))
+            .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(labels).children(frame_name).children(unlock).children(convert))
             .children(editor)
             .child(AnyView::from(chrome).cached(StyleRefinement::default().absolute().top_0().left_0().size_full()))
             // the hint line follows gestures the cached chrome doesn't redraw for

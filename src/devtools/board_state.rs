@@ -2,7 +2,8 @@
 //! tools/harness/board_keys.py (the tool, the viewport, the selection, the
 //! line editor, the right-click menu; for board_canvas.py the last
 //! element's box, 显示提示, the cursor hint, the unlock popup's id, whether
-//! the view is off the content and the scroll bars), read back by the script.
+//! the view is off the content and the scroll bars; for board_wrap.py each
+//! selected element's corners), read back by the script.
 use super::*;
 use crate::app::Workspace;
 
@@ -13,7 +14,9 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
     let vp = me.viewport();
     let sel: Vec<String> = me.scene.non_deleted_elements().filter(|e| a.selected_element_ids.contains(&e.id)).map(|e| {
         let l = e.linear();
-        format!("{:?}/{}/{:?}/{}", e.ty(), l.map_or(0, |l| l.points.len()), l.and_then(|l| l.end_arrowhead), e.is_line_polygon())
+        // the corners last (board_wrap.py tells the arrow types apart by them)
+        let corners = if e.is_elbow_arrow() { "elbow" } else if e.roundness.is_some() { "round" } else { "sharp" };
+        format!("{:?}/{}/{:?}/{}/{corners}", e.ty(), l.map_or(0, |l| l.points.len()), l.and_then(|l| l.end_arrowhead), e.is_line_polygon())
     }).collect();
     let pts = me.linear.as_ref().filter(|l| l.is_editing).map(|l| format!("{:?}", l.selected_points_indices.clone().unwrap_or_default())).unwrap_or("-".into());
     // the canvas aids (board-parity P2): the last element's box, hints, the unlock popup, scroll bars

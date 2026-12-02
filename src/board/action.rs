@@ -4,6 +4,7 @@
 //! `set_tool`; `BoardView` turns them into core calls and history entries.
 
 use super::align::{Axis, Position};
+use super::actions::ConvertibleType;
 use super::app_state::ArrowType;
 use super::types::{Arrowhead, FillStyle, StrokeStyle, StrokeVariability, TextAlign, VerticalAlign};
 
@@ -104,6 +105,11 @@ pub enum BoardAction {
     UnbindText,
     BindText,
     WrapTextInContainer,
+    /// `actionToggleWrap` (W): bind, wrap in containers or a frame, or unwrap.
+    ToggleWrap,
+    /// The shape-switch popup (`convertElementTypes`): the selection to a
+    /// type of its family, or (None) the next one (`true`: the one before).
+    SwitchShape(Option<ConvertibleType>, bool),
     FillStyle(FillStyle),
     StrokeWidth(f64),
     StrokeStyle(StrokeStyle),

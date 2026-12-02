@@ -1701,4 +1701,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("显示提示", "Afficher les astuces"),
     ("图，化繁为简。", "Diagrammes. Rendus. Simples."),
     ("选择工具并开始绘图！", "Choisir un outil et commencer à dessiner !"),
+    ("切换形状种类", "Basculer le type de forme"),
+    ("包裹或解除包裹选中内容", "Envelopper ou désenvelopper la sélection"),
 ];

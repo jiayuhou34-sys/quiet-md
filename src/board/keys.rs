@@ -195,7 +195,8 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
 /// field, a menu, a dialog or a picker has them).
 fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     let chrome = || !window.context_stack().iter().any(|c| ["TextField", "Menu", "Dialog", "ColorPicker", "IconPicker"].iter().any(|k| c.contains(k)));
-    if !(me.focus.is_focused(window) || chrome()) || me.text.is_some() { return; }
+    let in_convert = super::chrome::convert::has_keys(window);
+    if !(me.focus.is_focused(window) || chrome() || in_convert) || me.text.is_some() { return; }
     if super::chrome::color_picker::hotkey(me, ev, window, cx) { cx.stop_propagation(); return; }
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();
@@ -218,11 +219,22 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
         if let Some(p) = pop { super::chrome::set_pop(Some(p), cx); cx.stop_propagation(); }
         return;
     }
+    // Tab / ⇧Tab on the board or the shape-switch popup: switch the shapes'
+    // type (App.tsx's "Shape switching"); with nothing to switch the focus walks on
+    if key == "tab" && !cmd && !m.alt && !m.control && (me.focus.is_focused(window) || in_convert) && !me.gesture.as_ref().is_some_and(|g| !matches!(g, super::canvas::Gesture::Pan { .. })) {
+        if super::chrome::convert::tab(me, m.shift, window, cx) { cx.stop_propagation(); }
+        return;
+    }
     if m.platform || m.control || m.alt || m.shift || ev.is_held { return; }
     // not while something is being drawn, boxed or dragged (`newElement`,
     // `selectionElement`, `selectedElementsAreBeingDragged`); a pan is fine
     if me.gesture.as_ref().is_some_and(|g| !matches!(g, super::canvas::Gesture::Pan { .. })) { return; }
     if key == "q" { me.run(BoardAction::ToggleToolLock, window, cx); cx.stop_propagation(); return; }
+    // `actionToggleWrap`: something selected
+    if key == "w" {
+        if super::actions::can_toggle_wrap(me.elements(), &me.app) { me.run(BoardAction::ToggleWrap, window, cx); cx.stop_propagation(); }
+        return;
+    }
     // the pen also takes X (`letterKey: [P, X]`)
     let key = if key == "x" { "p" } else { key };
     let tools = [Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::Image, Tool::Eraser, Tool::Hand, Tool::Frame, Tool::StickyNote];
@@ -254,6 +266,8 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
 /// Escape: finish or cancel what's going on, then leave a group or the
 /// selection, then the tool; with nothing left, close the board.
 fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
+    // the shape-switch popup closes, and Esc goes on (App.tsx)
+    super::chrome::convert::close(me, cx);
     if super::tools::flowchart::cancel(me, cx) { return; }
     if super::tools::crop::finish(me, cx) { return; }
     if me.menu.is_some() { me.menu = None; cx.notify(); return; }

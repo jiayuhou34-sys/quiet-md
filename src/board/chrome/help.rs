@@ -43,6 +43,7 @@ fn tools() -> Vec<Row> {
         r(tr("完成图片裁剪", "Finish image cropping"), &["Enter", "Esc"]),
         r(tr("绘制后保持所选的工具栏状态", "Keep selected tool active after drawing"), &["Q"]),
         r(tr("禁用箭头吸附", "Prevent arrow binding"), &["CtrlOrCmd"]),
+        r(tr("切换形状种类", "Toggle shape type"), &["Tab", "Shift+Tab"]),
     ]);
     v
 }
@@ -97,6 +98,7 @@ fn editor() -> Vec<Row> {
         r(tr("重做", "Redo"), if mac { &["CtrlOrCmd+Shift+Z"] } else { &["CtrlOrCmd+Y", "CtrlOrCmd+Shift+Z"] }),
         r(tr("编组", "Group selection"), &["CtrlOrCmd+G"]),
         r(tr("解除编组", "Ungroup selection"), &["CtrlOrCmd+Shift+G"]),
+        r(tr("包裹或解除包裹选中内容", "Wrap or unwrap selection"), &["W"]),
         r(tr("水平翻转", "Flip horizontal"), &["Shift+H"]),
         r(tr("垂直翻转", "Flip vertical"), &["Shift+V"]),
         r(tr("显示描边颜色选择器", "Show stroke color picker"), &["S"]),

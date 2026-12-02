@@ -1701,4 +1701,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("显示提示", "İpuçlarını göster"),
     ("图，化繁为简。", "Diyagramlar. Basitleştirildi."),
     ("选择工具并开始绘图！", "Bir araç seçin ve çizime başlayın!"),
+    ("切换形状种类", "Şekil türünü aç/kapat"),
+    ("包裹或解除包裹选中内容", "Seçimi sar veya sarmayı kaldır"),
 ];
