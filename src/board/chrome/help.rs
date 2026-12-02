@@ -63,6 +63,8 @@ fn view() -> Vec<Row> {
         r(tr("视图模式", "View mode"), &["Alt+R"]),
         r(tr("切换浅色/深色主题", "Toggle light/dark theme"), &["Alt+Shift+D"]),
         r(tr("画布与形状属性", "Canvas & Shape properties"), &["Alt+/"]),
+        r(tr("在画布上查找", "Find on canvas"), &["CtrlOrCmd+F"]),
+        r(tr("命令面板", "Command palette"), &["CtrlOrCmd+/", "CtrlOrCmd+Shift+P"]),
         r(tr("退出画板", "Exit board"), &["Esc"]),
     ]
 }
@@ -139,7 +141,7 @@ fn island_rows(caption: &'static str, rows: Vec<Row>) -> Div {
 
 /// The scrim over the board and the dialog in it; a press outside closes a dialog but not an
 /// alert (`outside`: Radix's AlertDialog closes by its buttons and Esc only).
-fn modal(id: &'static str, dialog: Dialog, outside: bool, on_close: impl Fn(&mut BoardView, &mut Context<BoardView>) + 'static, cx: &mut Context<BoardView>) -> impl IntoElement {
+pub(super) fn modal(id: &'static str, dialog: Dialog, outside: bool, on_close: impl Fn(&mut BoardView, &mut Context<BoardView>) + 'static, cx: &mut Context<BoardView>) -> impl IntoElement {
     deferred(design::scrim().id((id, 1usize)).occlude().p(px(40.))
         .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| { if outside { on_close(me, cx) } else { cx.stop_propagation() } }))
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

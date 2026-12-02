@@ -18,6 +18,7 @@
 pub mod action;
 pub mod canvas;
 pub mod chrome;
+pub mod find;
 pub mod fonts;
 pub mod font_hint;
 pub mod frame_name;
@@ -51,7 +52,7 @@ use std::sync::Arc;
 use types::{Element, FileData};
 use viewport::{Canvas, Viewport};
 
-pub use keys::bind_keys;
+pub use keys::{bind_keys, bind_late_keys};
 
 pub enum BoardEvent {
     /// 退出 / Esc with nothing left to cancel: back to the document (or out
@@ -176,6 +177,14 @@ pub struct BoardView {
     pub(crate) convert: Option<chrome::convert::Open>,
     /// Element links: the popup, the hovered icon, the link-to-element dialog (`links`).
     pub(crate) links: links::Links,
+    /// Find on canvas (⌘F, `find`), the last query (kept while the board is open), and a
+    /// query the library search asked for before the canvas had its size.
+    pub(crate) search: Option<find::Search>,
+    pub(crate) search_query: String,
+    search_pending: Option<String>,
+    /// The command palette (⌘/, ⇧⌘P: `chrome::palette`) and the focus it holds.
+    pub(crate) palette: Option<chrome::palette::Palette>,
+    pub(crate) palette_focus: Option<crate::design::DialogFocus>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -218,7 +227,7 @@ impl BoardView {
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
-            wrap: Default::default(), convert: None, links: Default::default(),
+            wrap: Default::default(), convert: None, links: Default::default(), search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -520,7 +529,11 @@ impl BoardView {
             Some(id) if links::go_to(self, &id, cx) => {}
             _ => self.zoom_to_fit(cx),
         }
+        if let Some(q) = self.search_pending.take() { find::find_on_open(self, &q, cx); }
     }
+
+    /// The library search found `q` in this board's text: find it on the canvas, the first match shown.
+    pub fn find_on_open(&mut self, q: &str, cx: &mut Context<Self>) { find::find_on_open(self, q, cx) }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_pending(window, cx);
@@ -531,6 +544,8 @@ impl BoardView {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         text_editor::restyle(self, window, cx);
+        find::follow_scene(self);
+        let palette = chrome::palette::render(self, window, cx);
         if std::mem::take(&mut self.refocus) && self.text.is_none() && self.frame_name.is_none() { self.focus(window, cx); }
         let canvas_el = canvas::canvas_element(self, cx).into_any_element();
         let editor = text_editor::element(self, window, cx);
@@ -541,6 +556,8 @@ impl Render for BoardView {
         let link_popup = links::popup(self, window, cx);
         let link_tip = links::hotspot(self);
         let link_dialog = links::dialog(self, window, cx);
+        find::grab(self, window, cx);
+        let search = find::panel(self, window, cx);
         let me = cx.entity();
         let chrome = self.chrome.get_or_insert_with(|| cx.new(|cx| chrome::ChromeView::new(&me, cx))).clone();
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
@@ -566,6 +583,9 @@ impl Render for BoardView {
             // the link popup over the chrome (upstream's `--zIndex-hyperlinkContainer` is over the UI layer)
             .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(link_tip).children(link_popup))
             .children(link_dialog)
+            // find on canvas, on the right over the chrome (upstream's sidebar)
+            .children(search)
+            .children(palette)
             // the hint line follows gestures the cached chrome doesn't redraw for
             .children(chrome::hints::line(self))
             .children(chrome::hints::cursor(self))
