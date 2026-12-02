@@ -23,6 +23,7 @@ actions!(board, [
     ZoomToFit, ZoomToSelection, ZoomToFitSelection, CopyAsPng, DistributeH, DistributeV, PageUp, PageDown, PageLeft, PageRight, Help, AlignTop, AlignBottom, AlignLeft, AlignRight, FontBigger, FontSmaller, SubmitText,
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
+    TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom,
 ]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -107,8 +108,20 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", NavRight, c),
         KeyBinding::new("alt-up", NavUp, c),
         KeyBinding::new("alt-down", NavDown, c),
-        // in the text editor
+        // in the text editor (`textWysiwyg`'s `onkeydown`): the zoom about the caret, the
+        // font size, ⌘] / ⌘[ indenting as Tab / ⇧Tab (while the window's own keys are bound,
+        // its actions on these keys are taken by the editor instead: `text_editor::element`)
         KeyBinding::new("cmd-enter", SubmitText, Some("BoardText")),
+        KeyBinding::new("cmd-]", TextIndent, Some("BoardText")),
+        KeyBinding::new("cmd-[", TextOutdent, Some("BoardText")),
+        KeyBinding::new("cmd-=", TextZoomIn, Some("BoardText")),
+        KeyBinding::new("cmd-+", TextZoomIn, Some("BoardText")),
+        KeyBinding::new("cmd--", TextZoomOut, Some("BoardText")),
+        KeyBinding::new("cmd-0", TextResetZoom, Some("BoardText")),
+        KeyBinding::new("cmd-shift-.", FontBigger, Some("BoardText")),
+        KeyBinding::new("cmd-shift->", FontBigger, Some("BoardText")),
+        KeyBinding::new("cmd-shift-,", FontSmaller, Some("BoardText")),
+        KeyBinding::new("cmd-shift-<", FontSmaller, Some("BoardText")),
     ]);
 }
 
@@ -125,6 +138,11 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         Escape => escape,
         Enter => enter,
         SubmitText => |me, window, cx| super::text_editor::submit(me, true, window, cx),
+        TextIndent => |me, _, cx| super::text_editor::indent_lines(me, false, cx),
+        TextOutdent => |me, _, cx| super::text_editor::indent_lines(me, true, cx),
+        TextZoomIn => |me, w, cx| text_zoom(me, super::viewport::zoom_in, w, cx),
+        TextZoomOut => |me, w, cx| text_zoom(me, super::viewport::zoom_out, w, cx),
+        TextResetZoom => |me, w, cx| text_zoom(me, super::viewport::reset_zoom, w, cx),
         NudgeLeft => |me, w, cx| nudge(me, [-1., 0.], false, w, cx),
         NudgeRight => |me, w, cx| nudge(me, [1., 0.], false, w, cx),
         NudgeUp => |me, w, cx| nudge(me, [0., -1.], false, w, cx),
@@ -256,6 +274,10 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     if me.menu.is_some() { me.menu = None; cx.notify(); return; }
     if super::chrome::pop(cx).is_some() { super::chrome::set_pop(None, cx); return; }
     if me.help { me.help = false; cx.notify(); return; }
+    // a tool dragged out of the tool bar: dropped without a trace
+    if matches!(me.gesture, Some(super::canvas::Gesture::ToolDrag(_))) { me.gesture = None; cx.notify(); return; }
+    // a pending center click goes with the tool (`AppTextTool.cancel`)
+    if matches!(me.gesture, Some(super::canvas::Gesture::TextPending(_))) { me.gesture = None; me.text_tool_hover = None; }
     if me.gesture.is_some() { return; }
     if me.multi.is_some() { super::tools::linear::finalize(me, cx); return; }
     if me.linear.as_ref().is_some_and(|l| l.is_editing) {
@@ -299,6 +321,14 @@ fn enter(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
     } else if e.is_frame_like() {
         super::frame_name::begin(me, &e.id, window, cx);
     }
+}
+
+/// ⌘= / ⌘- / ⌘0 in the text editor: the zoom about the caret
+/// (`getCaretZoomAnchor`), the editor following.
+pub(super) fn text_zoom(me: &mut BoardView, f: fn(super::viewport::Viewport, super::viewport::Canvas, Option<[f64; 2]>, Option<&super::viewport::ScrollConstraints>) -> super::viewport::Viewport, window: &mut Window, cx: &mut Context<BoardView>) {
+    let at = super::text_editor::caret_anchor(me, window, cx);
+    let v = f(me.viewport(), me.canvas(), at, None);
+    me.set_viewport(v, cx);
 }
 
 /// PageUp / PageDown (⇧: left / right): a page (`maybeHandlePageScrollKeyDown`).

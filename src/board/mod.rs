@@ -113,6 +113,8 @@ pub struct BoardView {
     pub(crate) suggested: Option<SuggestedBinding>,
     pub(crate) snap_lines: Vec<SnapLine>,
     pub(crate) text: Option<text_editor::TextEditing>,
+    /// What a text-tool click would act on (`appState.textToolHover`).
+    pub(crate) text_tool_hover: Option<text_tool::TextToolHover>,
     /// The frame whose name is being edited (`editingFrame`).
     pub(crate) frame_name: Option<frame_name::FrameNameEditing>,
     /// The frame name labels' window rects, at the last render.
@@ -189,7 +191,7 @@ impl BoardView {
         let mut v = BoardView {
             scene: Scene::new(bd.elements), files: bd.files, app, height: bd.height, store: Store::new(), history: History::new(),
             m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle().tab_stop(true), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
-            linear: None, multi: None, suggested: None, snap_lines: vec![], text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
+            linear: None, multi: None, suggested: None, snap_lines: vec![], text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), chrome: None, font_hint: None, chrome_quiet: Cell::new(false),
         };
@@ -483,7 +485,7 @@ impl Render for BoardView {
         text_editor::restyle(self, window, cx);
         if std::mem::take(&mut self.refocus) && self.text.is_none() && self.frame_name.is_none() { self.focus(window, cx); }
         let canvas_el = canvas::canvas_element(self, cx).into_any_element();
-        let editor = text_editor::element(self, window);
+        let editor = text_editor::element(self, window, cx);
         let labels = frame_name::labels(self, window);
         let frame_name = frame_name::element(self, cx);
         let me = cx.entity();

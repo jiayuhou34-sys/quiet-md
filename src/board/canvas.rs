@@ -35,6 +35,10 @@ pub enum Gesture {
     Eraser(tools::eraser::EraserGesture),
     /// A new free text being dragged out to a width.
     Text(tools::text::TextDrag),
+    /// The text tool's press on an empty container's center, not decided yet.
+    TextPending(tools::text::Pending),
+    /// A tool dragged out of the tool bar (`AppToolDrag`).
+    ToolDrag(tools::shape::ToolDrag),
 }
 
 /// CSS `move` (`CURSOR_TYPE.MOVE`, vendor patch 0094). The eraser's round
@@ -76,8 +80,13 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
                 let mut faded = v.faded.clone();
                 if let Some(t) = &v.text { faded.insert(t.session.element_id.clone(), 0.); }
                 // pending flowchart nodes draw as elements, faded (`pendingFlowchartNodes`)
-                let pending = v.flowchart.pending_nodes.clone().filter(|n| !n.is_empty());
+                let mut pending = v.flowchart.pending_nodes.clone().filter(|n| !n.is_empty());
                 for n in pending.iter().flatten() { faded.insert(n.id.clone(), (super::consts::ELEMENT_READY_TO_ERASE_OPACITY / 100.) as f32); }
+                // a tool dragged out of the tool bar: its element, translucent (`TOOL_DRAG_PREVIEW_OPACITY`)
+                if let Some(Gesture::ToolDrag(t)) = &v.gesture && let Some(e) = &t.preview {
+                    faded.insert(e.id.clone(), tools::shape::TOOL_DRAG_PREVIEW_OPACITY);
+                    pending.get_or_insert_with(Vec::new).push(e.clone());
+                }
                 painter.borrow_mut().cropping = v.app.cropping_element_id.clone();
                 (std::mem::take(&mut v.scene), std::mem::take(&mut v.files), faded, v.view(), bg, pending)
             });
@@ -182,7 +191,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
 /// button's drag-pan runs (GPUI's scroll events don't say which buttons are
 /// down; a middle press always starts that pan here); its zoom moves the
 /// pan's anchor along, so the pan goes on from the new view.
-fn wheel(me: &mut BoardView, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<BoardView>) {
+fn wheel(me: &mut BoardView, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     let (dx, dy) = match ev.delta {
         ScrollDelta::Pixels(p) => (-f32::from(p.x) as f64, -f32::from(p.y) as f64),
         ScrollDelta::Lines(l) => (-l.x as f64 * 40., -l.y as f64 * 40.),
@@ -194,6 +203,8 @@ fn wheel(me: &mut BoardView, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<
     let Some(next) = super::viewport::wheel_viewport(w, at, me.viewport(), me.canvas()) else { return };
     me.set_viewport(next, cx);
     if let Some(Gesture::Pan { from, scroll, .. }) = &mut me.gesture { (*from, *scroll) = (ev.position, (next.scroll_x, next.scroll_y)); }
+    // the text tool's hover follows what is now under the still pointer (`AppTextTool.refresh`)
+    if me.app.active_tool.ty == ToolType::Text { let p = me.pointer; hover(me, p, Mods::of(&ev.modifiers), window, cx); }
 }
 
 /// A trackpad pinch (macOS magnify): zoom about the fingers. (Browsers turn
@@ -227,7 +238,11 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     }
     let mods = Mods::of(&ev.modifiers);
     let p = me.scene_point(ev.position);
-    if ev.click_count == 2 && matches!(me.app.active_tool.ty, ToolType::Selection | ToolType::Lasso | ToolType::Text) && me.multi.is_none() {
+    // the selected fixed-width text's handle unwraps it (`handleTextAutoResizeHandlePointerDown`)
+    if tools::text::auto_resize_handle_down(me, p, cx) { return; }
+    // (an alt double-click is two alt-clicks: it neither edits nor makes a text)
+    if ev.click_count == 2 && matches!(me.app.active_tool.ty, ToolType::Selection | ToolType::Lasso) && me.multi.is_none()
+        && !(mods.alt && !mods.ctrl_or_cmd() && me.app.cropping_element_id.is_none()) {
         tools::selection::double_click(me, p, mods, window, cx);
         return;
     }
@@ -325,7 +340,9 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::FreeDraw(f) => tools::freedraw::drag(me, f, p, cx),
         Gesture::Lasso(l) => tools::lasso::drag(me, l, p, mods, cx),
         Gesture::Eraser(e) => tools::eraser::drag(me, e, p, mods, cx),
-        Gesture::Text(t) => tools::text::drag(me, t, p, mods),
+        Gesture::Text(t) => tools::text::drag_text(me, t, p, mods),
+        Gesture::TextPending(t) => tools::text::pending_drag(me, t, p, mods, window, cx),
+        Gesture::ToolDrag(t) => tools::shape::tool_drag(me, t, ev.position, mods),
     };
     if me.gesture.is_none() { me.gesture = g; }
     let quiet = select && !finished;
@@ -366,6 +383,8 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
         Gesture::Lasso(l) => tools::lasso::up(me, l, cx),
         Gesture::Eraser(e) => tools::eraser::up(me, e, p, cx),
         Gesture::Text(_) => me.commit(None, cx),
+        Gesture::TextPending(t) => tools::text::pending_up(me, t, p, mods, window, cx),
+        Gesture::ToolDrag(t) => tools::shape::tool_drop(me, t, pos, window, cx),
     }
     hover(me, pos, mods, window, cx);
     cx.notify();
@@ -376,10 +395,18 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
 pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window, cx: &mut Context<BoardView>) {
     if me.gesture.as_ref().is_some_and(|g| !matches!(g, Gesture::Linear(l) if l.multi_click)) { return; }
     let p = me.scene_point(pos);
-    let cursor = match me.app.active_tool.ty {
+    let ty = me.app.active_tool.ty;
+    if ty != ToolType::Text && me.text_tool_hover.take().is_some() { cx.notify(); }
+    // over the selected fixed-width text's handle: a pointer
+    if matches!(ty, ToolType::Selection | ToolType::Lasso | ToolType::Text | ToolType::Eraser) && me.gesture.is_none() && tools::text::hits_auto_resize_handle(me, p) {
+        if me.text_tool_hover.take().is_some() { cx.notify(); }
+        if me.hover_cursor != CursorStyle::PointingHand { me.hover_cursor = CursorStyle::PointingHand; cx.notify(); }
+        return;
+    }
+    let cursor = match ty {
         ToolType::Selection | ToolType::Lasso => tools::selection::hover(me, p, mods, cx),
         ToolType::Arrow | ToolType::Line => { tools::linear::hover(me, p, mods, cx); CursorStyle::Crosshair }
-        ToolType::Text => tools::text::hover_cursor(me, p, mods),
+        ToolType::Text => tools::text::hover(me, p, mods, cx),
         ToolType::Hand => CursorStyle::OpenHand,
         ToolType::Image => CursorStyle::Arrow,
         _ => CursorStyle::Crosshair,
@@ -434,6 +461,13 @@ impl BoardView {
 
     /// The linear editor is editing points or dragging.
     pub(crate) fn linear_editing(&self) -> bool { self.linear.as_ref().is_some_and(|l| l.is_editing || l.is_dragging) }
+
+    /// `getTextBindableContainerAtPosition` (core `text_tool`, with our hit tests).
+    pub(crate) fn text_container_at(&self, p: [f64; 2]) -> Option<String> {
+        let t = |e: &Element| self.hit_threshold(e);
+        let clipped = |e: &Element| self.clipped_by_frame(p, e);
+        super::text_tool::get_text_bindable_container_at_position(self.scene.non_deleted_elements(), &self.scene, p, &t, &clipped).map(|e| e.id.clone())
+    }
 
     /// `isClippedByFrameAt`.
     fn clipped_by_frame(&self, p: [f64; 2], e: &Element) -> bool {

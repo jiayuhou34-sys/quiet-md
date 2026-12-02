@@ -3,8 +3,10 @@
 //! borders (per element, groups dashed, the multi-selection box), transform
 //! and rotation handles, the line editor's points and midpoints, the binding
 //! highlight, snap lines, the box selection, the lasso and eraser trails, the
-//! frame a drag drops into and the crop editor's handles (pending flowchart
-//! nodes are drawn by the scene, faded). Built in `render`
+//! frame a drag drops into, the crop editor's handles, the text tool's hover
+//! (`renderTextToolHover`), the box around a fixed-width text being edited
+//! (`renderTextBox`) and its autoResize handle (`renderResetAutoResizeHandle`)
+//! (pending flowchart nodes are drawn by the scene, faded). Built in `render`
 //! as screen-space primitives (sizes in screen px, as upstream divides by
 //! the zoom) and painted after the scene. Colors are upstream's: the
 //! selection color is `--color-selection` (#6965db, dark #b4b0ff), the other
@@ -110,6 +112,22 @@ fn handle_fill() -> Hsla { themed(255, 255, 255, 1.) }
 /// `BINDING_HIGHLIGHT_RGB`.
 fn binding_highlight() -> Hsla { if crate::theme::dark() { Hsla::from(rgb(0x68b6f0)) } else { Hsla::from(rgb(0x6abdfc)) } }
 
+/// `renderBindingHighlightForBindableElement_simple`'s outline: in
+/// `BINDING_HIGHLIGHT_RGB`, clamp(1.75, strokeWidth, 4) wide.
+fn binding_outline(o: &mut Overlay, v: &View, e: &Element, scene: &super::scene::Scene, z: f64) {
+    let col = binding_highlight();
+    let w = if e.is_frame_like() { super::consts::FrameStyle::STROKE_WIDTH as f32 } else { (e.stroke_width.clamp(1.75, 4.) * z / z.max(0.25)) as f32 };
+    for seg in get_element_line_segments(e, scene) { o.line(vec![v.to_screen(seg[0]), v.to_screen(seg[1])], false, col, w, None); }
+}
+
+/// `renderTextBox`: the text's box, padded as the selection's, dashed 6 / 4,
+/// 1px, the selection color at 50%.
+fn text_box(o: &mut Overlay, v: &View, t: &Element) {
+    let mut c = accent();
+    c.a *= 0.5;
+    o.rect(v, [t.x, t.y, t.x + t.width, t.y + t.height], [t.x + t.width / 2., t.y + t.height / 2.], t.angle, (DEFAULT_TRANSFORM_HANDLE_SPACING * 2.) as f32, c, Some((6., 4.)));
+}
+
 /// A rectangle with rounded corners (`roundRect`), as a polygon.
 fn round_rect(a: Point<Pixels>, b: Point<Pixels>, r: f32) -> Vec<Point<Pixels>> {
     let (x0, y0, x1, y1) = (f32::from(a.x), f32::from(a.y), f32::from(b.x), f32::from(b.y));
@@ -176,10 +194,36 @@ pub fn build(me: &BoardView) -> Overlay {
     // the outline in `BINDING_HIGHLIGHT_RGB`, clamp(1.75, strokeWidth, 4) wide,
     // the snapped midpoint a 4px dot)
     if let Some(s) = &me.suggested && let Some(e) = scene.get_non_deleted_element(&s.element) {
-        let col = binding_highlight();
-        let w = if e.is_frame_like() { super::consts::FrameStyle::STROKE_WIDTH as f32 } else { (e.stroke_width.clamp(1.75, 4.) * z / z.max(0.25)) as f32 };
-        for seg in get_element_line_segments(e, scene) { o.line(vec![v.to_screen(seg[0]), v.to_screen(seg[1])], false, col, w, None); }
-        if let Some(m) = s.mid_point { o.circle(v.to_screen(m), 4., Some(col), None); }
+        binding_outline(&mut o, &v, e, scene, z);
+        if let Some(m) = s.mid_point { o.circle(v.to_screen(m), 4., Some(binding_highlight()), None); }
+    }
+    // the text tool's hover (`renderTextToolHover`): the text it would edit
+    // boxed, the empty container it would label outlined as for a binding, the
+    // arrow anchor it would attach text to marked
+    if let Some(h) = &me.text_tool_hover && let Some(e) = scene.get_non_deleted_element(h.element_id()) {
+        use super::text_tool::{ArrowAnchor, TextToolHover};
+        match h {
+            TextToolHover::Text(_) if e.is_text() => {
+                let t = super::bounds::get_text_element_with_accurate_position(e, scene);
+                text_box(&mut o, &v, t.as_ref().unwrap_or(e));
+            }
+            TextToolHover::Container(_) if e.is_bindable(false) => binding_outline(&mut o, &v, e, scene, z),
+            TextToolHover::Arrow(_, a) if e.is_arrow() => {
+                let p = match a { ArrowAnchor::Label => super::bounds::get_bound_text_element_center(e, scene),
+                    ArrowAnchor::Start => super::bounds::get_point_at_index_global_coordinates(e, 0, scene),
+                    ArrowAnchor::End => super::bounds::get_point_at_index_global_coordinates(e, -1, scene) };
+                o.circle(v.to_screen(p), POINT, Some(themed(105, 101, 219, 0.4)), None);
+            }
+            _ => {}
+        }
+    }
+    // a fixed-width text: its box while edited, the handle that unwraps it
+    // (1.5px, the selection color at 50%)
+    if let Some(t) = me.app.editing_text_element.as_deref().and_then(|t| scene.get_non_deleted_element(t)).filter(|t| t.text().is_some_and(|d| !d.auto_resize)) { text_box(&mut o, &v, t); }
+    if let Some(t) = super::tools::text::fixed_width_text(me) && let Some(h) = super::text_tool::get_text_auto_resize_handle(&t, z) {
+        let mut c = accent();
+        c.a *= 0.5;
+        o.line(vec![v.to_screen(h.start), v.to_screen(h.end)], false, c, 1.5, None);
     }
     let creating = matches!(me.gesture, Some(Gesture::Shape(_)) | Some(Gesture::Linear(_)) | Some(Gesture::FreeDraw(_))) || me.multi.is_some();
     let editing_line = me.linear.as_ref().is_some_and(|l| l.is_editing);
