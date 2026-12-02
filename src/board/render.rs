@@ -130,11 +130,18 @@ fn hsla(c: BRgba, opacity: f64) -> Hsla {
 pub fn color(c: BRgba, opacity: f64) -> Hsla { hsla(if crate::theme::dark() { super::color::apply_dark_mode_filter(c) } else { c }, opacity) }
 
 /// What a display item's paint draws as (`display::theme_color`: a sticky
-/// note's shadow and edge stay as they are).
+/// note's shadow and edge stay as they are; an embed card's neutrals are the
+/// theme's own).
 pub fn paint_color(p: Paint, d: &ElementDisplay, canvas: Hsla) -> Hsla {
     match p {
         Paint::Color(c) => hsla(dl::theme_color(c, d.ty, crate::theme::dark()), d.opacity),
         Paint::CanvasBackground => { let mut h = canvas; h.a *= d.opacity as f32; h }
+        Paint::Neutral(n) => {
+            use crate::design::color as c;
+            let mut h = match n { dl::Neutral::Surface => c::muted(), dl::Neutral::Border => c::border(), dl::Neutral::Text => c::foreground(), dl::Neutral::Muted => c::muted_foreground() };
+            h.a *= d.opacity as f32;
+            h
+        }
     }
 }
 

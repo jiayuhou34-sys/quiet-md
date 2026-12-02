@@ -31,6 +31,8 @@ pub enum Gesture {
     Shape(tools::shape::ShapeGesture),
     Linear(tools::linear::LinearGesture),
     FreeDraw(tools::freedraw::FreeDrawGesture),
+    /// Draw to shape: the stroke and the shape it reads as.
+    Autoshape(tools::autoshape::AutoshapeGesture),
     Lasso(tools::lasso::LassoGesture),
     Eraser(tools::eraser::EraserGesture),
     /// A new free text being dragged out to a width.
@@ -286,9 +288,10 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
         ToolType::Text => tools::text::down(me, p, mods, window, cx),
         ToolType::Arrow | ToolType::Line => tools::linear::down(me, p, mods, window, cx),
         ToolType::FreeDraw => tools::freedraw::down(me, p, mods, cx),
+        ToolType::Autoshape => tools::autoshape::down(me, p, mods, cx),
         ToolType::Eraser => tools::eraser::down(me, p, cx),
         ToolType::Image => {}
-        ToolType::Rectangle | ToolType::Diamond | ToolType::Ellipse | ToolType::Frame | ToolType::MagicFrame | ToolType::StickyNote => tools::shape::down(me, p, mods, cx),
+        ToolType::Rectangle | ToolType::Diamond | ToolType::Ellipse | ToolType::Frame | ToolType::MagicFrame | ToolType::StickyNote | ToolType::Embeddable => tools::shape::down(me, p, mods, cx),
         _ => {}
     }
     cx.notify();
@@ -377,6 +380,7 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::Shape(s) => tools::shape::drag(me, s, p, mods, cx),
         Gesture::Linear(l) => tools::linear::drag(me, l, p, mods, cx),
         Gesture::FreeDraw(f) => tools::freedraw::drag(me, f, p, cx),
+        Gesture::Autoshape(g) => tools::autoshape::drag(me, g, p, cx),
         Gesture::Lasso(l) => tools::lasso::drag(me, l, p, mods, cx),
         Gesture::Eraser(e) => tools::eraser::drag(me, e, p, mods, cx),
         Gesture::Text(t) => tools::text::drag_text(me, t, p, mods),
@@ -431,6 +435,7 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
         Gesture::Shape(s) => tools::shape::up(me, s, p, mods, window, cx),
         Gesture::Linear(l) => tools::linear::up(me, l, p, mods, cx),
         Gesture::FreeDraw(f) => tools::freedraw::up(me, f, p, cx),
+        Gesture::Autoshape(g) => tools::autoshape::up(me, g, p, cx),
         Gesture::Lasso(l) => tools::lasso::up(me, l, cx),
         Gesture::Eraser(e) => tools::eraser::up(me, e, p, cx),
         Gesture::Text(_) => me.commit(None, cx),

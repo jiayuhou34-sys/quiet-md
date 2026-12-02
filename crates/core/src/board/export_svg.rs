@@ -82,7 +82,7 @@ pub fn path_data(cmds: &[PathCmd]) -> String {
 struct Ctx<'a> { background: Rgba, opacity: f64, files: &'a BTreeMap<String, FileData>, href: Option<&'a dyn Fn(&FileData) -> Option<String>>, defs: &'a mut String, symbols: &'a mut FxHashMap<String, ()> }
 
 impl Ctx<'_> {
-    fn rgba(&self, p: Paint) -> Rgba { match p { Paint::Color(c) => c, Paint::CanvasBackground => self.background } }
+    fn rgba(&self, p: Paint) -> Rgba { match p { Paint::Color(c) => c, Paint::CanvasBackground => self.background, Paint::Neutral(n) => n.light() } }
     fn paint_attrs(&self, out: &mut String, kind: &str, p: Paint) {
         let c = self.rgba(p);
         let _ = write!(out, r#" {kind}="{}""#, c.hex_rgb());

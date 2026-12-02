@@ -365,6 +365,13 @@ pub fn build(me: &BoardView) -> Overlay {
             f.a = 0.05;
             o.prims.push(Prim::Poly { pts, closed: false, stroke: Some((accent(), 1., Some((7., 7.)))), fill: Some(f) });
         }
+        // `DrawShapeTrail`: black 20% (dark: white 20%), the line's stroke width × 0.65 × zoom in 1.25 … 4
+        Some(Gesture::Autoshape(g)) => {
+            let pts: Vec<_> = g.points.iter().map(|p| v.to_screen(*p)).collect();
+            let c = if crate::theme::dark() { gpui::hsla(0., 0., 1., 0.2) } else { gpui::hsla(0., 0., 0., 0.2) };
+            let w = (me.app.current_item_stroke_width(false) as f32 * 0.65 * v.zoom).clamp(1.25, 4.);
+            o.line(pts, false, c, w, None);
+        }
         // `EraserTrail`: 5px, black 20% (dark: white 20%)
         Some(Gesture::Eraser(e)) => {
             let pts: Vec<_> = e.points().iter().rev().take(24).rev().map(|p| v.to_screen(*p)).collect();

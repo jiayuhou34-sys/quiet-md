@@ -32,6 +32,8 @@ fn tools() -> Vec<Row> {
         (Tool::Arrow, "A", Some("5")), (Tool::Line, "L", Some("6")), (Tool::FreeDraw, "P", Some("7")), (Tool::Text, "T", Some("8")), (Tool::StickyNote, "N", None), (Tool::Image, "9", None),
         (Tool::Eraser, "E", Some("0")), (Tool::Frame, "F", None)]
         .into_iter().map(|(t, k, n)| Row(tool_label(t), std::iter::once(k.to_string()).chain(n.map(str::to_string)).collect(), false)).collect();
+    // draw to shape (upstream's dialog doesn't list its ⇧X)
+    v.push(r(tool_label(Tool::Autoshape), &["Shift+X"]));
     v.extend([
         r(tr("编辑线条或箭头的点", "Edit line/arrow points"), &["CtrlOrCmd+Enter"]),
         r(tr("添加或编辑文本", "Edit text / add label"), &["Enter"]),

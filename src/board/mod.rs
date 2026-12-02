@@ -194,6 +194,7 @@ pub(crate) fn tool_type(t: Tool) -> ToolType {
         Tool::Diamond => ToolType::Diamond, Tool::Ellipse => ToolType::Ellipse, Tool::Arrow => ToolType::Arrow, Tool::Line => ToolType::Line,
         Tool::FreeDraw => ToolType::FreeDraw, Tool::Text => ToolType::Text, Tool::Image => ToolType::Image, Tool::Eraser => ToolType::Eraser,
         Tool::Frame => ToolType::Frame, Tool::StickyNote => ToolType::StickyNote,
+        Tool::Embeddable => ToolType::Embeddable, Tool::Autoshape => ToolType::Autoshape,
     }
 }
 
@@ -202,7 +203,7 @@ pub(crate) fn tool_of(t: ToolType) -> Tool {
         ToolType::Lasso => Tool::Lasso, ToolType::Hand => Tool::Hand, ToolType::Rectangle => Tool::Rectangle, ToolType::Diamond => Tool::Diamond,
         ToolType::Ellipse => Tool::Ellipse, ToolType::Arrow => Tool::Arrow, ToolType::Line => Tool::Line, ToolType::FreeDraw => Tool::FreeDraw,
         ToolType::Text => Tool::Text, ToolType::Image => Tool::Image, ToolType::Eraser => Tool::Eraser, ToolType::Frame | ToolType::MagicFrame => Tool::Frame,
-        ToolType::StickyNote => Tool::StickyNote, _ => Tool::Selection,
+        ToolType::StickyNote => Tool::StickyNote, ToolType::Embeddable => Tool::Embeddable, ToolType::Autoshape => Tool::Autoshape, _ => Tool::Selection,
     }
 }
 

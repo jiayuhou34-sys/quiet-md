@@ -61,6 +61,9 @@ fn hints(me: &BoardView) -> Vec<Hint> {
         Tool::FreeDraw => return one(Hint(tr("点击并拖动，完成时松开", "Click and drag, release when you're finished"), vec![])),
         Tool::Text => return one(Hint(tr("提示：您也可以使用选择工具双击任意位置来添加文字", "Tip: you can also add text by double-clicking anywhere with the selection tool"), vec![])),
         Tool::StickyNote => return one(Hint(tr("点击放置便签，或拖动调整大小", "Click to place a note, or drag to size it"), vec![])),
+        // `hints.embeddable` (before the sticky note's upstream; they never meet), `hints.autoshape`
+        Tool::Embeddable => return one(Hint(tr("点击并拖动以创建嵌入网页", "Click-drag to create a website embed"), vec![])),
+        Tool::Autoshape => return one(Hint(tr("画出矩形、圆、菱形、直线或箭头", "Draw rectangles, circles, diamonds, lines and arrows"), vec![])),
         _ => {}
     }
     // `isResizing` / `isRotating` (the pointer is always a mouse here)

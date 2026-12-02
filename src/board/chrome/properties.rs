@@ -57,6 +57,10 @@ fn tool_type(t: Tool) -> Option<ElementType> {
         Tool::Image => ElementType::Image,
         Tool::Frame => ElementType::Frame,
         Tool::StickyNote => ElementType::StickyNote,
+        Tool::Embeddable => ElementType::Embeddable,
+        // `autoshape` answers the predicates as an ellipse does (colors, fill,
+        // stroke, sloppiness; no roundness)
+        Tool::Autoshape => ElementType::Ellipse,
         Tool::Selection | Tool::Lasso | Tool::Hand | Tool::Eraser => return None,
     })
 }
@@ -79,6 +83,8 @@ struct Show {
     text_align: bool,
     vertical_align: bool,
     layers: bool,
+    /// Not for the draw-to-shape tool alone (it commits at the current opacity, previews at 70%).
+    opacity: bool,
     align: bool,
     distribute: bool,
     crop_editor: bool,
@@ -115,7 +121,8 @@ fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets:
         text: tool == Tool::Text || targets.iter().any(|e| e.is_text()),
         text_align: tool == Tool::Text || supports_horizontal_align(targets, &map),
         vertical_align: should_allow_vertical_align(targets, &map),
-        layers: (tool != Tool::FreeDraw && !targets.iter().any(|e| e.is_freedraw())) || freedraw_sel,
+        layers: (tool != Tool::FreeDraw && tool != Tool::Autoshape && !targets.iter().any(|e| e.is_freedraw())) || freedraw_sel,
+        opacity: tool != Tool::Autoshape || has_selection,
         align: !single_container && align_actions_predicate(elements, a),
         distribute: targets.len() > 2,
         crop_editor: a.cropping_element_id.is_none() && single && targets[0].is_image(),
@@ -728,7 +735,7 @@ pub(crate) fn render(me: &BoardView, window: &mut Window, cx: &mut Context<Board
     if s.arrowheads {
         body = body.child(fieldset(tr("端点", "Arrowheads")).child(options([arrowhead_picker(End::Start, start_head, window, cx), arrowhead_picker(End::End, end_head, window, cx)])));
     }
-    body = body.child(opacity(opacity_v, a.current_item_opacity, cx));
+    if s.opacity { body = body.child(opacity(opacity_v, a.current_item_opacity, cx)); }
     if s.layers {
         let o = |l: Layer, ic, tip, k: &str| act(("board-layer", l as usize), picture(ic, 16., fg), tip, Some(&shortcut(k)), BoardAction::Layer(l), cx);
         body = body.child(fieldset(tr("图层", "Layers")).child(options([

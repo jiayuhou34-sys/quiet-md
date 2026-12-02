@@ -32,8 +32,11 @@
 //! - 复制此对象的链接: the selection's link (an element, or the group it
 //!   all is in) on the clipboard.
 //!
-//! Not here: view mode (we have none: `view_mode` is false throughout),
-//! embeddables (their link editing is P8's), touch.
+//! - An embed's link (`handleSubmit`'s embeddable branch, core
+//!   `embeddable::action_set_embed_link`): one that can't embed is set with a
+//!   toast, one that can sizes a video to its aspect ratio; no 删除.
+//!
+//! Not here: view mode (we have none: `view_mode` is false throughout), touch.
 
 use super::actions::action_set_link;
 use super::bounds::{get_common_bounds, get_element_absolute_coords};
@@ -316,6 +319,12 @@ fn submit(me: &mut BoardView, cx: &mut Context<BoardView>) {
     let Some(e) = me.scene.get_non_deleted_element(&id) else { return };
     let next = Some(normalize_link(&text)).filter(|l| !l.is_empty());
     if next == e.link.clone().filter(|l| !l.is_empty()) { return; }
+    if e.is_embeddable() {
+        let (r, t) = super::embeddable::action_set_embed_link(me.scene.elements_including_deleted(), &me.app, &id, &text);
+        me.apply(r, cx);
+        if let Some(t) = t { embed_toast(t, cx); }
+        return;
+    }
     let r = action_set_link(me.scene.elements_including_deleted(), &me.app, &id, &text);
     me.apply(r, cx);
 }
@@ -350,6 +359,16 @@ pub(crate) fn edit(me: &mut BoardView, window: &mut Window, cx: &mut Context<Boa
     window.focus(&fh, cx);
     window.defer(cx, move |window, cx| window.focus(&fh, cx));
     me.links.field = Some((id, field, sub));
+}
+
+/// `toast.unableToEmbed` / `toast.unrecognizedLinkFormat`.
+pub(crate) fn embed_toast(t: super::embeddable::EmbedToast, cx: &mut Context<BoardView>) {
+    use super::embeddable::EmbedToast;
+    let msg = match t {
+        EmbedToast::UnableToEmbed => tr("目前不允许嵌入此网址。", "Embedding this url is currently not allowed."),
+        EmbedToast::UnrecognizedLinkFormat => tr("您嵌入的链接不符合格式要求。请尝试粘贴源网站提供的“嵌入 (embed)”字符串", "The link you embedded does not match the expected format. Please try to paste the 'embed' string provided by the source site"),
+    };
+    super::run::toast(crate::design::ToastTone::Info, msg, cx);
 }
 
 /// `handleRemove`.

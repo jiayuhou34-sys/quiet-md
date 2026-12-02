@@ -555,7 +555,7 @@ pub fn paste(me: &mut BoardView, plain: bool, window: &mut Window, cx: &mut Cont
             if imgs.is_empty() && !ix.is_empty() { return toast(Tone::Error, tr("无法插入图像。请稍后再试……", "Couldn't insert image. Try again later..."), cx); }
             super::tools::image::insert_images(me, imgs, at, window, cx);
         }
-        PasteContent::Text(t) => paste_text(me, &t, plain, at, cx),
+        PasteContent::Text(t) => if !paste_embeds(me, &t, plain, at, cx) { paste_text(me, &t, plain, at, cx) },
         PasteContent::MixedContent(items) => {
             let t: Vec<String> = items.into_iter().filter_map(|i| if let super::clipboard::MixedItem::Text(t) = i { Some(t) } else { None }).collect();
             paste_text(me, &t.join("\n"), plain, at, cx);
@@ -567,6 +567,30 @@ pub fn paste(me: &mut BoardView, plain: bool, window: &mut Window, cx: &mut Cont
         },
         PasteContent::Nothing => {}
     }
+}
+
+/// "Pure embeddable URLs" (`App.clipboard.ts`): text whose every line is a
+/// link that can embed pastes as web embeds, side by side 20 apart from the
+/// pointer (`insertEmbeddableElement`: top left there, on the grid), selected.
+fn paste_embeds(me: &mut BoardView, t: &str, plain: bool, at: [f64; 2], cx: &mut Context<BoardView>) -> bool {
+    use super::embeddable::{embeddable_urls_from_paste, new_embeddable_for_link, EmbedToast};
+    let urls = embeddable_urls_from_paste(t, plain);
+    if urls.is_empty() { return false; }
+    let grid = me.app.grid_mode_enabled.then_some(me.app.grid_size);
+    let (mut ids, mut malformed, mut x) = (vec![], false, at[0]);
+    for u in &urls {
+        let [gx, gy] = super::utils::get_grid_point(x, at[1], grid);
+        let Some((e, bad)) = new_embeddable_for_link(&super::utils::normalize_link(u), gx, gy, &me.app) else { continue };
+        malformed |= bad;
+        x = e.x + e.width + 20.;
+        ids.push(e.id.clone());
+        me.scene.insert_element(e);
+    }
+    if malformed { super::links::embed_toast(EmbedToast::UnrecognizedLinkFormat, cx); }
+    if ids.is_empty() { return true; }
+    super::tools::selection::select_only(me, &ids, false);
+    me.commit(Some(CaptureUpdateAction::Immediately), cx);
+    true
 }
 
 fn paste_text(me: &mut BoardView, t: &str, plain: bool, at: [f64; 2], cx: &mut Context<BoardView>) {

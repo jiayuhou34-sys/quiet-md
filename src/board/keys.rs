@@ -261,6 +261,12 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
         if super::chrome::convert::tab(me, m.shift, window, cx) { cx.stop_propagation(); }
         return;
     }
+    // ⇧X: draw to shape (`TOOLS.autoshape`: X with Shift; X alone is the pen's)
+    if key == "x" && m.shift && !m.platform && !m.control && !m.alt && !ev.is_held && !me.gesture.as_ref().is_some_and(|g| !matches!(g, super::canvas::Gesture::Pan { .. })) {
+        me.set_tool(Tool::Autoshape, window, cx);
+        cx.stop_propagation();
+        return;
+    }
     if m.platform || m.control || m.alt || m.shift || ev.is_held { return; }
     // not while something is being drawn, boxed or dragged (`newElement`,
     // `selectionElement`, `selectedElementsAreBeingDragged`); a pan is fine

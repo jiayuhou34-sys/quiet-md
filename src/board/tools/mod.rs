@@ -2,10 +2,12 @@
 //! `selection` (App.selectionTool / App.selection), `shape` (generic
 //! shapes, frames, sticky notes: App.drawshape / App.toolDrag),
 //! `linear` (lines and arrows, click by click or dragged), `freedraw`,
+//! `autoshape` (App.drawshape: draw to shape),
 //! `text` (App.text / App.textTool), `eraser`, `lasso`, `image` (picker and
 //! drops), `crop` (the image crop editor), `flowchart` (App.flowchart). Each takes the pointer in scene
 //! coordinates; `canvas` routes events to the active tool.
 
+pub mod autoshape;
 pub mod crop;
 pub mod eraser;
 pub mod flowchart;
