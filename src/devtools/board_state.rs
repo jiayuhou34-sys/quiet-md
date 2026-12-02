@@ -1,6 +1,8 @@
 //! `board-state <label>`: one log line of the open 画板's state for
-//! tools/harness/board_keys.py (the tool, the viewport, the selection, the
-//! line editor, the right-click menu), read back by the script.
+//! tools/harness/board_keys.py and board_text_tool.py (the tool, the
+//! viewport, the selection, the line editor, the right-click menu, the texts,
+//! the text tool's hover, the cursor, the text being edited), read back by
+//! the script.
 use super::*;
 use crate::app::Workspace;
 
@@ -14,7 +16,21 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
         format!("{:?}/{}/{:?}/{}", e.ty(), l.map_or(0, |l| l.points.len()), l.and_then(|l| l.end_arrowhead), e.is_line_polygon())
     }).collect();
     let pts = me.linear.as_ref().filter(|l| l.is_editing).map(|l| format!("{:?}", l.selected_points_indices.clone().unwrap_or_default())).unwrap_or("-".into());
-    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?}",
+    // the texts (board_text_tool.py): what holds each (a container's type, an arrow end
+    // bound to it, or free), whether it grows, its text (spaces as _), its width
+    let word = |t: &str| t.replace([' ', '\n'], "_").replace([']', '['], "");
+    let texts: Vec<String> = me.scene.non_deleted_elements().filter(|e| e.is_text()).map(|e| {
+        let t = e.text().unwrap();
+        let holder = match e.container_id().and_then(|c| me.scene.get_element(c)) { Some(c) => format!("{:?}", c.ty()), None if crate::board::arrow_text::is_endpoint_bound_text(e, &me.scene) => "endpoint".into(), None => "free".into() };
+        format!("{holder}/{}/{}/{:.0}", t.auto_resize, word(&t.original_text), e.width)
+    }).collect();
+    use crate::board::text_tool::TextToolHover as H;
+    let hover = match &me.text_tool_hover { None => "none".to_string(), Some(H::Text(_)) => "text".into(), Some(H::Container(c)) => format!("container:{:?}", me.scene.get_element(c).map(|e| e.ty())),
+        Some(H::Arrow(_, a)) => format!("arrow:{a:?}") };
+    let edit = me.text.as_ref().map(|t| word(&t.field.read(cx).text)).unwrap_or("-".into());
+    let sizes: Vec<String> = me.scene.non_deleted_elements().filter(|e| !e.is_text()).map(|e| format!("{:?}/{:.0}x{:.0}", e.ty(), e.width, e.height)).collect();
+    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} texts=[{}] hover={hover} cursor={:?} edit={edit} shapes=[{}] font={}",
         a.active_tool.ty, a.active_tool.locked, a.current_item_arrow_type, vp.zoom, vp.scroll_x, vp.scroll_y,
-        me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability);
+        me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability, texts.join(" "), me.hover_cursor, sizes.join(" "),
+        me.scene.non_deleted_elements().filter_map(|e| e.text()).map(|t| format!("{:.0}", t.font_size)).collect::<Vec<_>>().join(","));
 }
