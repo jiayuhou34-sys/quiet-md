@@ -30,11 +30,12 @@ fn tools() -> Vec<Row> {
     let click = tr("单击", "click");
     let mut v: Vec<Row> = [(Tool::Hand, "H", None), (Tool::Selection, "V", Some("1")), (Tool::Rectangle, "R", Some("2")), (Tool::Diamond, "D", Some("3")), (Tool::Ellipse, "O", Some("4")),
         (Tool::Arrow, "A", Some("5")), (Tool::Line, "L", Some("6")), (Tool::FreeDraw, "P", Some("7")), (Tool::Text, "T", Some("8")), (Tool::StickyNote, "N", None), (Tool::Image, "9", None),
-        (Tool::Eraser, "E", Some("0")), (Tool::Frame, "F", None)]
+        (Tool::Eraser, "E", Some("0")), (Tool::Frame, "F", None), (Tool::Laser, "K", None), (Tool::BucketFill, "B", None)]
         .into_iter().map(|(t, k, n)| Row(tool_label(t), std::iter::once(k.to_string()).chain(n.map(str::to_string)).collect(), false)).collect();
     // draw to shape (upstream's dialog doesn't list its ⇧X)
     v.push(r(tool_label(Tool::Autoshape), &["Shift+X"]));
     v.extend([
+        r(tr("从画布上取色", "Pick color from canvas"), &["I", "Shift+S", "Shift+G"]),
         r(tr("编辑线条或箭头的点", "Edit line/arrow points"), &["CtrlOrCmd+Enter"]),
         r(tr("添加或编辑文本", "Edit text / add label"), &["Enter"]),
         r(tr("添加新行(文本编辑器)", "Add new line (text editor)"), &["Enter", "Shift+Enter"]),

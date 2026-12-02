@@ -28,6 +28,10 @@ pub enum Tool {
     Embeddable,
     /// `autoshape` (⇧X): a sketch recognized as a shape (`convert_to_shape`).
     Autoshape,
+    /// `laser`: a fading trail, nothing drawn into the scene.
+    Laser,
+    /// `bucketfill`: a click fills the region under it.
+    BucketFill,
 }
 
 impl Tool {
@@ -48,6 +52,8 @@ impl Tool {
             Tool::Hand => ("h", None),
             Tool::Frame => ("f", None),
             Tool::StickyNote => ("n", None),
+            Tool::Laser => ("k", None),
+            Tool::BucketFill => ("b", None),
             Tool::Lasso | Tool::Embeddable | Tool::Autoshape => return None,
         })
     }
@@ -97,6 +103,9 @@ pub enum BoardAction {
     // properties of the selection, or the defaults for new elements
     StrokeColor(String),
     BackgroundColor(String),
+    /// `actionChangeBucketFillBackgroundColor`: the bucket fill's color (the
+    /// shared `currentItemBackgroundColor`, nothing selected changes).
+    BucketFillColor(String),
     /// `actionChangeViewBackgroundColor` (the main menu's canvas background).
     ViewBackgroundColor(String),
     /// `copyText`: the selection's texts (labels included) as plain text.

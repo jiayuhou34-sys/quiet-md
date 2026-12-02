@@ -18,6 +18,7 @@
 pub mod action;
 pub mod canvas;
 pub mod chrome;
+pub mod eye_dropper;
 pub mod fonts;
 pub mod font_hint;
 pub mod frame_name;
@@ -176,6 +177,13 @@ pub struct BoardView {
     pub(crate) convert: Option<chrome::convert::Open>,
     /// Element links: the popup, the hovered icon, the link-to-element dialog (`links`).
     pub(crate) links: links::Links,
+    /// The laser's trails (`laserTrails.localTrail`) and their outlines this frame (scene).
+    pub(crate) laser: laser::LaserTrails,
+    pub(crate) laser_paths: Vec<Vec<[f64; 2]>>,
+    /// The open eye dropper (`activeEyeDropperAtom`).
+    pub(crate) eye_dropper: Option<eye_dropper::EyeDropper>,
+    /// The trackpad's last pressure (Force Touch, `MousePressureEvent`) while a pen stroke is drawn.
+    pub(crate) pressure: Option<f32>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -194,7 +202,7 @@ pub(crate) fn tool_type(t: Tool) -> ToolType {
         Tool::Diamond => ToolType::Diamond, Tool::Ellipse => ToolType::Ellipse, Tool::Arrow => ToolType::Arrow, Tool::Line => ToolType::Line,
         Tool::FreeDraw => ToolType::FreeDraw, Tool::Text => ToolType::Text, Tool::Image => ToolType::Image, Tool::Eraser => ToolType::Eraser,
         Tool::Frame => ToolType::Frame, Tool::StickyNote => ToolType::StickyNote,
-        Tool::Embeddable => ToolType::Embeddable, Tool::Autoshape => ToolType::Autoshape,
+        Tool::Embeddable => ToolType::Embeddable, Tool::Autoshape => ToolType::Autoshape, Tool::Laser => ToolType::Laser, Tool::BucketFill => ToolType::BucketFill,
     }
 }
 
@@ -203,7 +211,7 @@ pub(crate) fn tool_of(t: ToolType) -> Tool {
         ToolType::Lasso => Tool::Lasso, ToolType::Hand => Tool::Hand, ToolType::Rectangle => Tool::Rectangle, ToolType::Diamond => Tool::Diamond,
         ToolType::Ellipse => Tool::Ellipse, ToolType::Arrow => Tool::Arrow, ToolType::Line => Tool::Line, ToolType::FreeDraw => Tool::FreeDraw,
         ToolType::Text => Tool::Text, ToolType::Image => Tool::Image, ToolType::Eraser => Tool::Eraser, ToolType::Frame | ToolType::MagicFrame => Tool::Frame,
-        ToolType::StickyNote => Tool::StickyNote, ToolType::Embeddable => Tool::Embeddable, ToolType::Autoshape => Tool::Autoshape, _ => Tool::Selection,
+        ToolType::StickyNote => Tool::StickyNote, ToolType::Embeddable => Tool::Embeddable, ToolType::Autoshape => Tool::Autoshape, ToolType::Laser => Tool::Laser, ToolType::BucketFill => Tool::BucketFill, _ => Tool::Selection,
     }
 }
 
@@ -219,7 +227,7 @@ impl BoardView {
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
-            wrap: Default::default(), convert: None, links: Default::default(),
+            wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -532,6 +540,7 @@ impl BoardView {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         text_editor::restyle(self, window, cx);
+        tools::laser::tick(self, window, cx);
         if std::mem::take(&mut self.refocus) && self.text.is_none() && self.frame_name.is_none() { self.focus(window, cx); }
         let canvas_el = canvas::canvas_element(self, cx).into_any_element();
         let editor = text_editor::element(self, window, cx);
@@ -572,6 +581,8 @@ impl Render for BoardView {
             .children(chrome::hints::cursor(self))
             .child(hint)
             .children(canvas::capture_layer(self, cx))
+            // over the chrome, under its popovers (upstream's `--zIndex-eyeDropperBackdrop`)
+            .children(eye_dropper::render(self, cx))
     }
 }
 

@@ -1754,4 +1754,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("未裁剪的尺寸", "Dimension non recadrée"),
     ("图片裁剪", "Recadrage de l'image"),
     ("组", "Groupe"),
+    ("激光笔", "Pointeur laser"),
+    ("油漆桶", "Remplissage du seau"),
+    ("从画布上取色", "Choisir la couleur depuis le canevas"),
+    ("这个区域太复杂，无法填充。", "Cette région est trop complexe à remplir."),
+    ("这里找不到可填充的封闭区域。", "Impossible de trouver une région à remplir ici."),
 ];

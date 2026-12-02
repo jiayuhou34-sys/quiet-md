@@ -1755,4 +1755,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("未裁剪的尺寸", "Kích thước gốc (chưa cắt)"),
     ("图片裁剪", "Cắt ảnh"),
     ("组", "Nhóm"),
+    ("激光笔", "Con trỏ laser"),
+    ("油漆桶", "Thùng sơn"),
+    ("从画布上取色", "Chọn màu từ vùng vẽ"),
+    ("这个区域太复杂，无法填充。", "Vùng này quá phức tạp để tô màu."),
+    ("这里找不到可填充的封闭区域。", "Không tìm thấy vùng khép kín nào để tô ở đây."),
 ];

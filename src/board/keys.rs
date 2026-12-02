@@ -234,9 +234,15 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();
     let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
-    // view mode: of the tools only the hand (`onKeyDown`: `viewModeEnabled`
-    // takes no shape keys but the hand's and the laser's, which we lack)
-    if me.app.view_mode_enabled && !(key == "h" && !cmd && !m.alt && !m.control && !m.shift) { return; }
+    // view mode: of the tools only the hand and the laser (`onKeyDown`:
+    // `viewModeEnabled` takes no shape keys but theirs)
+    if me.app.view_mode_enabled && !(matches!(key, "h" | "k") && !cmd && !m.alt && !m.control && !m.shift) { return; }
+    // the eye dropper (`onKeyDown`'s end): ⇧S the stroke, I or ⇧G the background
+    if !cmd && !m.control && !m.alt && !ev.is_held && me.gesture.is_none() && (key == "s" && m.shift || key == "i" && !m.shift || key == "g" && m.shift) {
+        super::eye_dropper::open(me, super::eye_dropper::EyeDropper::new(super::eye_dropper::OnSelect::Keys { stroke: key == "s" }, Some(key == "s"), false), window, cx);
+        cx.stop_propagation();
+        return;
+    }
     // `onKeyDown`: ⌘⌫ asks to reset the canvas; G / S open the background /
     // stroke picker and ⇧F the font list, for the selection or the tool
     if cmd && !m.alt && matches!(key, "backspace" | "delete") { super::chrome::set_pop(Some(super::chrome::Pop::ClearCanvas), cx); cx.stop_propagation(); return; }
@@ -279,7 +285,7 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
     }
     // the pen also takes X (`letterKey: [P, X]`)
     let key = if key == "x" { "p" } else { key };
-    let tools = [Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::Image, Tool::Eraser, Tool::Hand, Tool::Frame, Tool::StickyNote];
+    let tools = [Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::Image, Tool::Eraser, Tool::Hand, Tool::Frame, Tool::StickyNote, Tool::Laser, Tool::BucketFill];
     let hit = tools.into_iter().find(|t| t.shortcut().is_some_and(|(l, n)| l == key || n.is_some_and(|n| n.to_string() == key)));
     if let Some(t) = hit {
         // toggle tools go back when pressed again
@@ -290,6 +296,9 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
             me.app.current_item_arrow_type = me.app.current_item_arrow_type.next();
             me.commit(None, cx);
             super::chrome::hints::arrow_type_cycled(me, cx);
+        } else if t == Tool::BucketFill && me.tool() == Tool::BucketFill {
+            // B again: the bucket's next color (`cycleBackgroundColor`)
+            super::tools::bucket::cycle(me, window, cx);
         } else if t == Tool::Selection {
             // V / 1: whichever selection tool is preferred
             me.set_tool(super::tool_of(me.app.preferred_selection_tool.ty), window, cx);
@@ -308,6 +317,8 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
 /// Escape: finish or cancel what's going on, then leave a group or the
 /// selection, then the tool; with nothing left, close the board.
 fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
+    // an open eye dropper is cancelled, nothing else
+    if me.eye_dropper.is_some() { return super::eye_dropper::close(me, cx); }
     // the shape-switch popup closes, and Esc goes on (App.tsx)
     super::chrome::convert::close(me, cx);
     if super::tools::flowchart::cancel(me, cx) { return; }

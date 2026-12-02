@@ -22,7 +22,8 @@
 //! can't be dropped), a pick dragged onto another moves there; the strip's
 //! right-click menu and the picker's tip reset them. Kept per device in the
 //! preferences (upstream: the browser's `appState.colorTopPicks`).
-//! Differs: no eye dropper (P8: Alt / I are left for it); a drop lands on the
+//! The eye dropper (`eye_dropper.rs`): the button beside the hex input, I,
+//! and ⌥ held while the picker has the keys. Differs: a drop lands on the
 //! pick under the pointer, not the nearest; the canvas background's picker
 //! (inside the main menu) is reached by the pointer only.
 
@@ -137,10 +138,12 @@ fn base_index(color: &str) -> Option<usize> {
 fn nav(me: &mut BoardView, p: Pop, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<BoardView>) -> bool {
     let (key, m) = (ev.keystroke.key.as_str(), &ev.keystroke.modifiers);
     if m.platform || m.control || hex_focused(window, cx) { return false; }
-    if key == "escape" { close(p, cx); return true; }
-    // (P8: Alt and I toggle the eye dropper here)
+    // Esc shuts the eye dropper first (`onEscape`)
+    if key == "escape" { if me.eye_dropper.is_some() { crate::board::eye_dropper::close(me, cx) } else { close(p, cx) } return true; }
     let id = cx.entity_id();
     let o = OPEN.with(|m| m.borrow().get(&id).cloned()).filter(|o| o.p == p);
+    // I toggles the eye dropper (⌥ held: `eye_alt`)
+    if key == "i" && !m.alt && !m.shift && let Some(o) = &o { crate::board::eye_dropper::toggle(me, None, o.action, eye_kind(p), window, cx); return true; }
     if key == "tab" && !m.alt { tab(me, p, o.as_ref(), m.shift, window, cx); return true; }
     let Some(o) = o else { return false };
     if m.alt { return false; }
@@ -156,6 +159,10 @@ fn nav(me: &mut BoardView, p: Pop, ev: &KeyDownEvent, window: &mut Window, cx: &
     me.run((o.action)(c), window, cx);
     true
 }
+
+/// The eye dropper's `colorPickerType` for a picker: the stroke, a
+/// background, or (the canvas's) none.
+fn eye_kind(p: Pop) -> Option<bool> { match p { Pop::Stroke => Some(true), Pop::Background => Some(false), _ => None } }
 
 /// Tab / ⇧Tab: the next section; into the custom colors picks the first, into the palette black
 /// unless the color is one of it, into the hex the field takes the keys.
@@ -211,6 +218,7 @@ fn slot(p: Pop, picks: [&str; 5]) -> Option<&'static str> {
     match p {
         Pop::Stroke => Some("elementStroke"),
         Pop::Background if picks == colors::STICKY_BACKGROUND_PICKS => Some("stickyNoteBackground"),
+        Pop::Background if picks == crate::board::bucket_fill::BUCKET_FILL_BACKGROUND_PICKS => Some("bucketFill"),
         Pop::Background => Some("elementBackground"),
         _ => None,
     }
@@ -360,6 +368,9 @@ fn set(c: String, s: Section, action: fn(String) -> BoardAction, cx: &Context<Bo
     cx.listener(move |me: &mut BoardView, _: &ClickEvent, window, cx| { set_section(cx.entity_id(), s); me.run(action(c.clone()), window, cx) })
 }
 
+/// An eye dropper is open (the board is being drawn: its own flag, `eye_dropper::open_for`).
+fn me_dropping(cx: &Context<BoardView>) -> bool { crate::board::eye_dropper::open_for(cx.entity_id()) }
+
 /// `ColorInput`'s check: the color a typed value is (`normalizeInputColor`: a bare hex gets its `#`),
 /// else why not.
 fn hex_value(t: &str) -> Result<Option<String>, &'static str> {
@@ -458,6 +469,13 @@ fn picker(id: &'static str, p: Pop, current: Option<&str>, action: fn(String) ->
     let hex = Field::new((id, 950usize)).sized(FieldSize::Sm).focused(focused).invalid(error.is_some()).w_full().gap(px(6.))
         .child(div().text_color(design::color::muted_foreground()).child("#"))
         .child(div().flex_1().child(field));
+    // `ColorInput`'s eye dropper trigger: pressed while it is open
+    let dropping = me_dropping(cx);
+    let eye = design::Button::ghost((id, 970usize)).sized(design::ButtonSize::Sm).icon("excalidraw/eyedropper").selected(dropping)
+        .ex_tip(tr("从画布上取色", "Pick color from canvas"), Some("I"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |me, _, window, cx| crate::board::eye_dropper::toggle(me, None, action, eye_kind(p), window, cx)));
+    let hex = div().flex().items_center().gap(px(4.)).child(div().flex_1().child(hex)).child(eye);
     // `.color-picker__error-message`: the app's field error, `text-xs` `destructive`
     let hex = div().flex().flex_col().gap(px(6.)).child(hex)
         .when_some(error, |d, e| d.child(div().text_size(px(design::geo().text_xs)).text_color(design::color::destructive()).child(e)));
@@ -480,6 +498,12 @@ fn picker(id: &'static str, p: Pop, current: Option<&str>, action: fn(String) ->
     let content = super::panel((id, 999usize)).padded().gap(px(12.)).w(px(5. * 28. + 4. * 4. + 2. * design::geo().popover_pad))
         .track_focus(&root).key_context("ColorPicker")
         .on_key_down(cx.listener(move |me, ev: &KeyDownEvent, window, cx| if nav(me, p, ev, window, cx) { cx.stop_propagation(); design::focus::show(window); }))
+        // ⌥ down opens the eye dropper to stay while held, up shuts it (`onEyeDropperToggle(true / false)`)
+        .on_modifiers_changed(cx.listener(move |me, ev: &ModifiersChangedEvent, window, cx| if !hex_focused(window, cx) {
+            crate::board::eye_dropper::toggle(me, Some(ev.modifiers.alt), action, eye_kind(p), window, cx)
+        }))
+        // a press elsewhere in the picker cancels it (`useOutsideClick`)
+        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| crate::board::eye_dropper::close(me, cx)))
         // (the main menu stays open under the canvas background's)
         .on_mouse_down_out(cx.listener(move |_, _, _, cx| close(p, cx)))
         .when(palette, |d| d.children(custom)

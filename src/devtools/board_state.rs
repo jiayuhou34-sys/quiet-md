@@ -5,7 +5,8 @@
 //! last element's box, 显示提示, the cursor hint, the unlock popup's id,
 //! whether the view is off the content and the scroll bars; for
 //! board_wrap.py each selected element's corners; the element links:
-//! board_links.py), read back by the script.
+//! board_links.py; the laser, the eye dropper, each element's background and
+//! the undo steps: board_tools_new.py), read back by the script.
 use super::*;
 use crate::app::Workspace;
 
@@ -47,4 +48,9 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
         a.active_tool.ty, a.active_tool.locked, a.current_item_arrow_type, vp.zoom, vp.scroll_x, vp.scroll_y,
         me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability, texts.join(" "), me.hover_cursor, sizes.join(" "),
         me.scene.non_deleted_elements().filter_map(|e| e.text()).map(|t| format!("{:.0}", t.font_size)).collect::<Vec<_>>().join(","), crate::board::links::state(me, cx));
+    // the new tools (board-parity P8a)
+    let bgs: Vec<String> = me.scene.non_deleted_elements().map(|e| format!("{:?}/{}/{:?}/{}", e.ty(), e.background_color, e.fill_style, e.stroke_color)).collect();
+    let dropper = me.eye_dropper.as_ref().map_or("-".into(), |d| format!("{:?}/{}", d.stroke, crate::board::eye_dropper::to_apply(d.shown)));
+    eprintln!("devtools: board-state {label}+p8 laser={} laser_frames={} trails={} dropper={dropper} cur_bg={} cur_stroke={} undo={} bgs=[{}]",
+        me.laser.is_active(), crate::board::tools::laser::FRAMES_ASKED.load(std::sync::atomic::Ordering::Relaxed), me.laser_paths.len(), a.current_item_background_color, a.current_item_stroke_color, me.history.undo_stack.len(), bgs.join(" "));
 }

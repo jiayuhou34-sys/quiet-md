@@ -1754,4 +1754,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("未裁剪的尺寸", "Kırpılmamış ölçüler"),
     ("图片裁剪", "Görsel kırpma"),
     ("组", "Grup"),
+    ("激光笔", "Lazer işaretçisi"),
+    ("油漆桶", "Boya kovası"),
+    ("从画布上取色", "Tuvalden renk seç"),
+    ("这个区域太复杂，无法填充。", "Bu bölge doldurulamayacak kadar karmaşık."),
+    ("这里找不到可填充的封闭区域。", "Burada doldurulacak kapalı bir bölge bulunamadı."),
 ];

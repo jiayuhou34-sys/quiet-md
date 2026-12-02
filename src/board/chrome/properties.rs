@@ -14,8 +14,10 @@
 //! choice is one tab stop whose arrows pick (upstream's radio inputs), each
 //! action button a stop, the slider takes Radix's keys in steps of 10, the
 //! arrowhead picker takes the keys while open (`IconPicker`'s letters,
-//! arrows, Tab, ↩ / Esc). Differs: no link or bucket-fill
-//! controls; the font list has no top-picks drag & drop; in the arrowhead
+//! arrows, Tab, ↩ / Esc). The bucket fill tool shows its own three: the
+//! fill's color (upstream's picks, transparent left in the palette: a
+//! transparent pick fills green, as upstream's fallback), fill style and
+//! opacity. Differs: the font list has no top-picks drag & drop; in the arrowhead
 //! picker the option picked shows pressed, without a focus ring.
 
 use super::*;
@@ -61,7 +63,7 @@ fn tool_type(t: Tool) -> Option<ElementType> {
         // `autoshape` answers the predicates as an ellipse does (colors, fill,
         // stroke, sloppiness; no roundness)
         Tool::Autoshape => ElementType::Ellipse,
-        Tool::Selection | Tool::Lasso | Tool::Hand | Tool::Eraser => return None,
+        Tool::Selection | Tool::Lasso | Tool::Hand | Tool::Eraser | Tool::Laser | Tool::BucketFill => return None,
     })
 }
 
@@ -91,6 +93,8 @@ struct Show {
     line_editor: bool,
     /// `link`: one element, or a container with its label.
     link: bool,
+    /// The bucket fill tool's own background (`changeBucketFillBackgroundColor`).
+    bucket: bool,
 }
 
 fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets: &[&Element]) -> Show {
@@ -106,6 +110,13 @@ fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets:
         || targets.iter().any(|e| has_stroke_color(e.ty()));
     let background_color = tt.is_some_and(has_background) || targets.iter().any(|e| has_background(get_color_target_element(e, ColorProperty::Background, &map).ty()));
     let freedraw_sel = get_selected_elements(elements, &a.selected_element_ids, SelectedOpts::default()).iter().any(|e| e.is_freedraw());
+    // the bucket fill tool configures only the fill it makes: its color, the
+    // fill style, the opacity (`SelectedShapeActions`' bucketfill branch)
+    if tool == Tool::BucketFill {
+        return Show { extra: false, stroke_color: false, background_color: false, fill: true, stroke_width: false, stroke_style: false, freedraw_mode: false, sloppiness: false,
+            roundness: false, arrow_type: false, arrowheads: false, text: false, text_align: false, vertical_align: false, layers: false, align: false, distribute: false,
+            crop_editor: false, line_editor: false, link: false, bucket: true, opacity: true };
+    }
     Show {
         extra: has_selection && a.editing_text_element.is_none(),
         stroke_color,
@@ -128,6 +139,7 @@ fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets:
         crop_editor: a.cropping_element_id.is_none() && single && targets[0].is_image(),
         line_editor: !me.linear.as_ref().is_some_and(|l| l.is_editing) && single && targets[0].is_linear() && !targets[0].is_elbow_arrow(),
         link: single || single_container,
+        bucket: false,
     }
 }
 
@@ -654,6 +666,11 @@ pub(crate) fn render(me: &BoardView, window: &mut Window, cx: &mut Context<Board
     if s.background_color {
         let picks = if bg_kind == ColorTargetKind::Sticky { colors::STICKY_BACKGROUND_PICKS } else { colors::BACKGROUND_PICKS };
         body = body.child(color_picker("board-bg", Some(tr("背景", "Background")), Pop::Background, background, picks, BoardAction::BackgroundColor, me.elements(), window, cx));
+    }
+    if s.bucket {
+        // the effective color (transparent shows the fallback); its own top picks
+        let c = crate::board::bucket_fill::get_bucket_fill_background_color(&a.current_item_background_color);
+        body = body.child(color_picker("board-bucket", Some(tr("背景", "Background")), Pop::Background, Some(c), crate::board::bucket_fill::BUCKET_FILL_BACKGROUND_PICKS, BoardAction::BucketFillColor, me.elements(), window, cx));
     }
     if s.fill {
         let first_tip = format!("{} ({}-Click)", if zigzag { tr("之字形折线", "Zigzag") } else { tr("斜线", "Hachure") }, if cfg!(target_os = "macos") { "Option" } else { "Alt" });
