@@ -3,11 +3,11 @@
 //! `dropdownMenu/*` @ 3a317b5: the hamburger (`.main-menu-trigger`, a ghost
 //! button on a one-item `design::Toolbar`) opens a menu in the app's look
 //! (`design::Popover`, `MenuItem`: icon, text, shortcut) 4 under it. The
-//! default items we support: 帮助 and 重置画布 (with its confirm dialog),
+//! default items we support: 命令面板, 在画布上查找, 帮助 and 重置画布 (with its confirm dialog),
 //! 偏好设置 (`DefaultItems.Preferences`, a submenu), the theme
 //! (`ToggleTheme`: the app's 外观) and the canvas background
 //! (`ChangeCanvasBackground`), in `AppMainMenu`'s order.
-//! Differs: no open / save / export / search / socials / language items (the
+//! Differs: no open / save / export / socials / language items (the
 //! app's header, above the board, has the way back and the document menu);
 //! 偏好设置 has no 小地图 (we have no minimap).
 //! A keyboard menu (`Popover::keyboard`): its rows by the arrows; the canvas
@@ -71,6 +71,11 @@ pub(crate) fn main_menu(me: &BoardView, window: &mut Window, cx: &mut Context<Bo
                 if matches!(pop(cx), Some(Pop::MainMenu | Pop::Preferences)) && !in_sub { set_pop(None, cx) }
             }))
             .child(recorder(|b| MENU.with(|m| m.set(Some(b)))))
+            // `CommandPalette`, `SearchMenu` (before 帮助, as `AppMainMenu`)
+            .child(dropdown_item("board-mm-palette", None, tr("命令面板", "Command palette"), Some(shortcut("CtrlOrCmd+/")), false).inset().on_hover(hover(Pop::MainMenu))
+                .on_click(cx.listener(|me, _, window, cx| { set_pop(None, cx); super::palette::toggle(me, window, cx) })))
+            .child(dropdown_item("board-mm-search", Some("search"), tr("在画布上查找", "Find on canvas"), Some(shortcut("CtrlOrCmd+F")), false).on_hover(hover(Pop::MainMenu))
+                .on_click(cx.listener(|me, _, _, cx| { set_pop(None, cx); crate::board::find::toggle(me, cx) })))
             .child(dropdown_item("board-mm-help", Some("circle-question"), tr("帮助", "Help"), Some("?".into()), false).on_click(run(BoardAction::ShowHelp)).on_hover(hover(Pop::MainMenu)))
             // (upstream shows it on an empty canvas too)
             .child(dropdown_item("board-mm-clear", Some("bin"), tr("重置画布", "Reset the canvas"), None, false).on_hover(hover(Pop::MainMenu))

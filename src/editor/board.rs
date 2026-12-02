@@ -158,6 +158,30 @@ impl Editor {
         true
     }
 
+    /// 搜索 found `q` in the body: the first board (before the text block `before`) whose
+    /// texts or frame names hold it opens, finding it on its canvas (`BoardView::find_on_open`).
+    /// False when none does.
+    pub fn show_board_hit(&mut self, q: &str, before: Option<BlockId>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut target = None;
+        for u in self.core.units() {
+            if Some(u.id) == before { break; }
+            if let Some(BlockKind::Board(bd)) = self.core.block(u.id).map(|b| &b.kind) && !fdl_core::board::search::find_all(&bd.plain_text(), q.trim()).is_empty() { target = Some(u.id); break; }
+        }
+        let Some(target) = target else { return false };
+        if self.boards.open.as_ref().is_none_or(|o| o.0 != target) {
+            if let Some((_, view, _)) = self.boards.open.as_ref() {
+                let view = view.clone();
+                view.update(cx, |v, cx| v.finish_pending(window, cx));
+                let board = view.read(cx).board();
+                if let Some((id, ..)) = self.boards.open.take() && self.core.set_board(id, Arc::unwrap_or_clone(board), self.boards.saved_once) { self.changed_preserving_viewport(window, cx); }
+            }
+            self.open_board(target, window, cx);
+        }
+        let Some(view) = self.board_view() else { return false };
+        view.update(cx, |v, cx| v.find_on_open(q, cx));
+        true
+    }
+
     /// A standalone 画板: open its board at once (the file holds just the one).
     pub fn open_board_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.board_file || self.boards.open.is_some() { return }

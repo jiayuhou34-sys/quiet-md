@@ -6,15 +6,16 @@
 //! frame a drag drops into, the crop editor's handles, the text tool's hover
 //! (`renderTextToolHover`), the box around a fixed-width text being edited
 //! (`renderTextBox`) and its autoResize handle (`renderResetAutoResizeHandle`)
-//! (pending flowchart nodes are drawn by the scene, faded). Built in `render`
+//! (pending flowchart nodes are drawn by the scene, faded) and the canvas
+//! search's matches (`searchMatches`, `find.rs`). Built in `render`
 //! as screen-space primitives (sizes in screen px, as upstream divides by
 //! the zoom) and painted after the scene. Colors are upstream's: the
 //! selection color is `--color-selection` (#6965db, dark #b4b0ff), the other
 //! UI colors go through the dark-mode mapping (`getThemedColor`) as
-//! upstream's do, the binding highlight and snap lines use upstream's own
-//! dark values; the laser's trails are painted here too, red as upstream's
-//! SVG layer (not themed). Differs: no focus-point indicators, remote selections or
-//! search highlights; the lasso trail is the path itself (dashed 7/7, no
+//! upstream's do, the binding highlight, search matches and snap lines use
+//! upstream's own dark values; the laser's trails are painted here too, red as
+//! upstream's SVG layer (not themed). Differs: no focus-point indicators or remote
+//! selections; the lasso trail is the path itself (dashed 7/7, no
 //! taper), the eraser trail a 5px line without the fade.
 
 use super::BoardView;
@@ -331,6 +332,27 @@ pub fn build(me: &BoardView) -> Overlay {
             let omit = if frame { OMIT_SIDES_FOR_FRAME } else { get_omit_sides_for_editor(true) };
             let hs = get_transform_handles_from_coords([x1, y1, x2, y2, (x1 + x2) / 2., (y1 + y2) / 2.], 0., z, PointerType::Mouse, omit, 4., DEFAULT_TRANSFORM_HANDLE_SPACING);
             handles(&mut o, &v, &hs);
+        }
+    }
+    // find on canvas (`searchMatches`): each match's boxes filled, rotated with
+    // its element; a frame name's are screen px; the focused match orange
+    // (`SEARCH_MATCH_COLOR`, the theme's own values), a name cut off shown only focused
+    if let Some(s) = &me.search {
+        let focused = s.focus.and_then(|f| usize::try_from(f).ok());
+        let dark = crate::theme::dark();
+        let fill = |on: bool| -> Hsla { Hsla::from(match (dark, on) {
+            (false, true) => gpui::Rgba { r: 1., g: 124. / 255., b: 0., a: 0.4 }, (false, false) => gpui::Rgba { r: 1., g: 226. / 255., b: 0., a: 0.4 },
+            (true, true) => gpui::Rgba { r: 250. / 255., g: 123. / 255., b: 53. / 255., a: 0.4 }, (true, false) => gpui::Rgba { r: 221. / 255., g: 181. / 255., b: 136. / 255., a: 0.4 } }) };
+        for (i, m) in s.items.iter().enumerate() {
+            let Some(e) = scene.get_non_deleted_element(&m.id) else { continue };
+            let on = focused == Some(i);
+            let [x1, y1, _, _, cx, cy] = get_element_absolute_coords(e, scene, true);
+            let k = if e.is_frame_like() { z } else { 1. };
+            for l in m.matched_lines.iter().filter(|l| l.show_on_canvas || on) {
+                let (x, y) = (x1 + l.offset_x / k, y1 + l.offset_y / k);
+                let pts = [[x, y], [x + l.width / k, y], [x + l.width / k, y + l.height / k], [x, y + l.height / k]].iter().map(|q| v.to_screen(point_rotate_rads(*q, [cx, cy], e.angle))).collect();
+                o.prims.push(Prim::Poly { pts, closed: true, stroke: None, fill: Some(fill(on)) });
+            }
         }
     }
     // snap lines (`renderSnaps`: #ff6b6b, dark #ff9090, 1px; 2px crosses at

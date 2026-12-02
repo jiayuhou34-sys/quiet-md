@@ -33,6 +33,7 @@ pub(crate) mod convert;
 mod help;
 pub(crate) mod hints;
 mod menu;
+pub(crate) mod palette;
 mod properties;
 pub(crate) mod stats;
 pub mod style;

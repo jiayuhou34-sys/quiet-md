@@ -24,6 +24,7 @@ actions!(board, [
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
     TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom, ToggleZenMode, ToggleViewMode, ToggleStats, ToggleTheme, Link,
+    FindOnCanvas, CommandPalette,
 ]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -135,6 +136,18 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// ⌘F finds on the canvas, not under a dialog (`openDialog`); ⌘/ and ⇧⌘P open or close the
+/// command palette; not while a text is edited. Bound after the window's keys: those have no
+/// context (they match as deep as anything) and the later binding wins a tie, so the app's
+/// 文档内查找 (⌘F) and 查看快捷键 (⌘/) wait while the board is open.
+pub fn bind_late_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-f", FindOnCanvas, Some("Board && !BoardText && !Dialog")),
+        KeyBinding::new("cmd-/", CommandPalette, Some("Board && !BoardText")),
+        KeyBinding::new("cmd-shift-p", CommandPalette, Some("Board && !BoardText")),
+    ]);
+}
+
 macro_rules! on {
     ($d:expr, $cx:expr, $($a:ident => $b:expr),* $(,)?) => {
         $d$(.on_action($cx.listener(|me, _: &$a, window, cx| { let f: fn(&mut BoardView, &mut Window, &mut Context<BoardView>) = $b; f(me, window, cx) })))*
@@ -212,6 +225,8 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &PageRight, _, cx| page(me, true, true, cx)))
         .on_action(cx.listener(|me, _: &Help, w, cx| run(BoardAction::ShowHelp)(me, w, cx)))
         .on_action(cx.listener(|me, _: &Link, w, cx| run(BoardAction::Link)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &FindOnCanvas, _, cx| super::find::toggle(me, cx)))
+        .on_action(cx.listener(|me, _: &CommandPalette, w, cx| super::chrome::palette::toggle(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignTop, w, cx| run(BoardAction::Align(Axis::Y, Position::Start))(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignBottom, w, cx| run(BoardAction::Align(Axis::Y, Position::End))(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignLeft, w, cx| run(BoardAction::Align(Axis::X, Position::Start))(me, w, cx)))
@@ -328,6 +343,8 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     if me.menu.is_some() { me.menu = None; cx.notify(); return; }
     if super::chrome::pop(cx).is_some() { super::chrome::set_pop(None, cx); return; }
     if me.help { me.help = false; cx.notify(); return; }
+    // the search panel (upstream's sidebar closes on Esc anywhere but in a dialog or popup)
+    if me.search.is_some() { return super::find::close(me, cx); }
     // a tool dragged out of the tool bar: dropped without a trace
     if matches!(me.gesture, Some(super::canvas::Gesture::ToolDrag(_))) { me.gesture = None; cx.notify(); return; }
     // a pending center click goes with the tool (`AppTextTool.cancel`)
