@@ -628,6 +628,8 @@ fn cached_model(me: &BoardView, board: EntityId) -> Option<Rc<Model>> {
 }
 
 pub(crate) fn render(me: &BoardView, window: &mut Window, cx: &mut Context<BoardView>) -> Option<AnyElement> {
+    // none in zen or view mode (`LayerUI`'s `zen-mode-transition`, `!viewModeEnabled`)
+    if me.app.zen_mode_enabled || me.app.view_mode_enabled { return None; }
     let model = cached_model(me, cx.entity_id())?;
     let a = me.app_state();
     let Model { s, stroke_kind, bg_kind, stroke, background, fill, width, style_v, rough, freedraw_mode, round, polygon, arrow_type, start_head, end_head, family, font_size, align, valign, opacity_v, zigzag, all_hachure, can_group, editing_arrow } = (*model).clone();

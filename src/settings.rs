@@ -205,6 +205,8 @@ pub struct Preferences {
     /// 画板: the color pickers' top picks pinned by dragging (upstream's per-browser
     /// `appState.colorTopPicks`), by slot (`elementStroke`, `elementBackground`, `stickyNoteBackground`).
     pub board_top_picks: std::collections::BTreeMap<String, Vec<String>>,
+    /// 画板 › 偏好设置 and the other switches upstream keeps per browser (`src/board/prefs.rs`).
+    pub board: crate::board::prefs::BoardPrefs,
 }
 
 /// A week between asks to move the library to real folders.
@@ -243,7 +245,7 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, board_top_picks: Default::default() }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, board_top_picks: Default::default(), board: Default::default() }
     }
 }
 

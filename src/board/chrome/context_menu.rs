@@ -2,7 +2,7 @@
 //! actions' `contextItemLabel` / `predicate`, `ContextMenu.tsx`,
 //! `ContextMenu.scss` and `actions/shortcuts.ts` @ 3a317b5: the canvas menu
 //! and the element menu, in upstream order, with the items we have (no
-//! library, links, zen / view / minimap mode, stats). Separators collapse when
+//! library, links, minimap), and view mode's two short ones. Separators collapse when
 //! the items between them are all hidden, as upstream's. Looks: the app's
 //! menu (`design::Popover`, `MenuItem`): the shortcut at the end, Delete
 //! destructive, toggles that are on checked; a keyboard menu
@@ -34,16 +34,29 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
     let selected = get_selected_elements(elements, &a.selected_element_ids, SelectedOpts::default());
     let mac = cfg!(target_os = "macos");
     let has_text = get_selected_elements(elements, &a.selected_element_ids, SelectedOpts { include_bound_text_element: true, ..Default::default() }).iter().any(|e| e.is_text());
-    let items: Vec<Item> = if !on_element {
+    // the switches at the canvas menu's end (`actionToggleZenMode`, `actionToggleViewMode`, `actionToggleStats`)
+    let modes = || [
+        Item::Row(tr("禅模式", "Zen mode"), Some(shortcut("Alt+Z")), BoardAction::ToggleZenMode, a.zen_mode_enabled),
+        Item::Row(tr("视图模式", "View mode"), Some(shortcut("Alt+R")), BoardAction::ToggleViewMode, a.view_mode_enabled),
+        Item::Row(tr("画布与形状属性", "Canvas & Shape properties"), Some(shortcut("Alt+/")), BoardAction::ToggleStats, a.stats.open)];
+    let grid = || Item::Row(tr("切换网格显示", "Toggle grid"), Some(shortcut("CtrlOrCmd+'")), BoardAction::ToggleGrid, a.grid_mode_enabled);
+    let items: Vec<Item> = if a.view_mode_enabled {
+        // view mode: the copies, and on the canvas the view's switches
+        let mut v = vec![];
+        if on_element { v.push(row(tr("拷贝", "Copy"), Some("CtrlOrCmd+C"), BoardAction::Copy)); }
+        if on_element || elements.iter().any(|e| !e.is_deleted) { v.extend(pictures(on_element && has_text)); }
+        if !on_element { v.push(grid()); v.extend(modes()); }
+        v
+    } else if !on_element {
         let mut v = vec![row(tr("粘贴", "Paste"), Some("CtrlOrCmd+V"), BoardAction::Paste), Item::Sep];
         if elements.iter().any(|e| !e.is_deleted) { v.extend(pictures(has_text)); }
         v.extend([Item::Sep, row(tr("全部选中", "Select all"), Some("CtrlOrCmd+A"), BoardAction::SelectAll)]);
         if can_unlock_all_elements(elements, a) { v.push(row(tr("全部解锁", "Unlock all"), None, BoardAction::UnlockAll)); }
-        v.extend([Item::Sep,
-            Item::Row(tr("切换网格显示", "Toggle grid"), Some(shortcut("CtrlOrCmd+'")), BoardAction::ToggleGrid, a.grid_mode_enabled),
+        v.extend([Item::Sep, grid(),
             Item::Row(tr("吸附至对象", "Snap to objects"), Some(shortcut("Alt+S")), BoardAction::ToggleSnap, a.objects_snap_mode_enabled),
             Item::Row(tr("箭头绑定", "Arrow binding"), None, BoardAction::ToggleArrowBinding, a.binding_preference),
             Item::Row(tr("吸附到中点", "Snap to midpoints"), None, BoardAction::ToggleMidpointSnapping, a.is_midpoint_snapping_enabled)]);
+        v.extend(modes());
         v
     } else {
         let single_linear = selected.len() == 1 && selected[0].is_linear() && !selected[0].is_elbow_arrow();

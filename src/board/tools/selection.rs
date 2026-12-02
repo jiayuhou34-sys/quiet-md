@@ -423,7 +423,7 @@ fn box_select(me: &mut BoardView, g: &SelectGesture, rect: [f64; 4], mods: Mods)
     }
     let sel_el = super::super::new_element::new_element(super::super::types::ElementType::Selection,
         super::super::new_element::ElementOpts { width: rect[2] - rect[0], height: rect[3] - rect[1], ..super::super::new_element::ElementOpts::at(rect[0], rect[1]) });
-    let within: Vec<String> = get_elements_within_selection(els, &sel_el, &me.scene, false, super::super::bounds::BBoxMode::Contain).iter().map(|e| e.id.clone()).collect();
+    let within: Vec<String> = get_elements_within_selection(els, &sel_el, &me.scene, false, box_mode(me.app.box_selection_mode)).iter().map(|e| e.id.clone()).collect();
     let mut next: BTreeSet<String> = if reuse { me.app.selected_element_ids.clone() } else { BTreeSet::new() };
     next.extend(within.iter().cloned());
     if let Some(h) = &g.hit { if within.is_empty() { next.insert(h.clone()); } else { next.remove(h); } }
@@ -767,4 +767,9 @@ pub fn hover(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<Board
         && me.app.editing_text_element.as_deref() != Some(e.id.as_str());
     if me.element_at(p, false, false).is_some_and(movable) && (me.app.active_tool.ty != ToolType::Lasso || !me.app.selected_element_ids.is_empty()) { return MOVE; }
     CursorStyle::Arrow
+}
+
+/// 偏好设置 › 框选模式: what a box takes in (`appState.boxSelectionMode`).
+fn box_mode(m: super::super::app_state::BoxSelectionMode) -> super::super::bounds::BBoxMode {
+    match m { super::super::app_state::BoxSelectionMode::Contain => super::super::bounds::BBoxMode::Contain, super::super::app_state::BoxSelectionMode::Overlap => super::super::bounds::BBoxMode::Overlap }
 }

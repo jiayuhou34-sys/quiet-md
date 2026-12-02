@@ -26,6 +26,9 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
     let aids = format!("last={last} hints={} cursor_hint={} locked_id={} outside={} hbar={} vbar={} grid={}",
         a.show_hints, me.cursor_hint.map_or("-".into(), |h| format!("{:?}", h.what).replace(' ', "")), a.active_locked_id.as_deref().unwrap_or("-"), me.scrolled_outside,
         bars.horizontal.is_some(), bars.vertical.is_some(), a.grid_mode_enabled);
+    // the modes and preferences (board-parity P9)
+    let aids = format!("{aids} zen={} view={} stats={} panels={} box={} input={} snap={} step={} pop={:?}", a.zen_mode_enabled, a.view_mode_enabled, a.stats.open, a.stats.panels,
+        a.box_selection_mode.as_str(), a.input_device.as_str(), a.objects_snap_mode_enabled, a.grid_step, crate::board::chrome::pop_of_board(&v, cx));
     // the texts (board_text_tool.py): what holds each (a container's type, an arrow end
     // bound to it, or free), whether it grows, its text (spaces as _), its width
     let word = |t: &str| t.replace([' ', '\n'], "_").replace([']', '['], "");

@@ -2,8 +2,10 @@
 //! (top left, `MainMenu`), the tool bar (top center, `Toolbar.tsx`; its
 //! `HintViewer` line, off unless 显示提示, is drawn by the board view:
 //! `hints`), the styles panel (left,
-//! `SelectedShapeActions`), the footer (zoom, undo / redo, help), the context
-//! menu and the help dialog. Upstream decides what each piece contains, when
+//! `SelectedShapeActions`), the footer (zoom, undo / redo, help), the stats
+//! panel (top right, `Stats`), the context menu and the help dialog; zen mode
+//! (⌥Z) leaves the tool bar, the zoom level and its way out, view mode (⌥R)
+//! the zoom and its way out (top right; upstream's desktop has none). Upstream decides what each piece contains, when
 //! it shows and in what order; the looks are the app's design system
 //! (`crate::design`, docs/design/DESIGN_SYSTEM.md): every floating piece is a
 //! `Toolbar` or a `Popover` (the popover's face and edge), tools and options
@@ -12,7 +14,7 @@
 //! (fill, stroke, sloppiness, arrowheads …), which stay upstream's
 //! (`assets/icons/excalidraw/`). The canvas itself keeps upstream's look
 //! (`style.rs`). Differs: no collaboration, library, sidebars, AI, socials,
-//! stats, zen / view mode, compact or mobile layouts; the main menu adds 退出,
+//! minimap, compact or mobile layouts; the main menu adds 退出,
 //! and the top left keeps room for the window's traffic lights. Everything here
 //! only reads `BoardView` and dispatches `BoardAction`s / `set_tool`.
 //!
@@ -32,6 +34,7 @@ mod help;
 pub(crate) mod hints;
 mod menu;
 mod properties;
+pub(crate) mod stats;
 pub mod style;
 mod tip;
 mod toolbar;
@@ -49,7 +52,7 @@ use std::collections::HashMap;
 /// The chrome's open popup (upstream `appState.openPopup` / `openMenu`; one
 /// at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Pop { Stroke, Background, StartArrowhead, EndArrowhead, Font, ExtraTools, MainMenu, CanvasBackground, ClearCanvas }
+pub(crate) enum Pop { Stroke, Background, StartArrowhead, EndArrowhead, Font, ExtraTools, MainMenu, CanvasBackground, ClearCanvas, Preferences }
 
 thread_local! {
     /// Chrome-only state, per board view: which popup is open.
@@ -57,6 +60,9 @@ thread_local! {
 }
 
 pub(crate) fn pop(cx: &Context<BoardView>) -> Option<Pop> { pop_of(cx.entity_id()) }
+/// The popup open on `board` (for scripted checks).
+#[cfg(feature = "devtools")]
+pub(crate) fn pop_of_board(board: &Entity<BoardView>, _: &App) -> Option<Pop> { pop_of(board.entity_id()) }
 fn pop_of(board: EntityId) -> Option<Pop> { POP.with(|p| p.borrow().get(&board).copied()) }
 
 pub(crate) fn set_pop(p: Option<Pop>, cx: &mut Context<BoardView>) {
@@ -87,7 +93,8 @@ impl ChromeView {
         let watch = cx.observe(board, |me, board, cx| {
             let b = board.read(cx);
             let quiet = b.chrome_quiet.replace(false);
-            let same = me.seen.as_ref().is_some_and(|(s, a)| *a == b.app && b.scope_unchanged(s));
+            // (the stats panel shows where things are: any change redraws it)
+            let same = me.seen.as_ref().is_some_and(|(s, a)| *a == b.app && b.scope_unchanged(s) && !(b.app.stats.open && s.content != b.scene.content_nonce()));
             if quiet && same { return; }
             if !same { me.seen = Some((b.scope_stamp(), b.app.clone())); }
             cx.notify();
@@ -117,8 +124,13 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
             if pop(cx).is_some() { set_pop(None, cx); } else { me.focus(window, cx); }
         }))
         .child(menu::main_menu(me, window, cx))
-        .child(toolbar::render(me, cx))
+        .children(toolbar::render(me, cx))
         .when_some(panel, |d, p| d.child(p))
+        .children(stats::render(me, window, cx))
+        // view mode's way out (`ExitViewModeButton`, upstream's on phones only)
+        .when(me.app_state().view_mode_enabled, |d| d.child(div().absolute().top(px(style::TOP_PADDING + design::toolbar::TOOLBAR_PAD)).right(px(style::PADDING)).children(crate::devtools::anchor_probe("board-exit-view"))
+            .child(design::Button::outline("board-exit-view").sized(design::ButtonSize::Sm).label(crate::settings::tr("退出视图模式", "Exit view mode"))
+                .on_click(cx.listener(|me, _, window, cx| me.run(super::action::BoardAction::ToggleViewMode, window, cx))))))
         // after the top bar in the Tab order, as upstream's `WelcomeScreenCenterTunnel` in `LayerUI`
         .when_some(welcome::render(me, cx), |d, w| d.child(w))
         .child(controls::footer(me, cx))

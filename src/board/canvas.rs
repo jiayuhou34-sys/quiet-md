@@ -42,6 +42,8 @@ pub enum Gesture {
     TextPending(tools::text::Pending),
     /// A tool dragged out of the tool bar (`AppToolDrag`).
     ToolDrag(tools::shape::ToolDrag),
+    /// A stats field's label dragged sideways (`DragInput`).
+    Stats(Box<super::chrome::stats::StatsDrag>),
 }
 
 /// CSS `move` (`CURSOR_TYPE.MOVE`, vendor patch 0094). The eraser's round
@@ -131,10 +133,12 @@ pub fn cursor(me: &BoardView) -> CursorStyle {
         Some(Gesture::Pan { engaged: true, .. }) => CursorStyle::ClosedHand,
         Some(Gesture::Pan { .. }) => me.hover_cursor,
         Some(Gesture::ScrollBar { .. }) => CursorStyle::Arrow,
+        Some(Gesture::Stats(_)) => CursorStyle::ResizeLeftRight,
         Some(Gesture::Select(s)) if s.resize.is_some() => me.hover_cursor,
         Some(Gesture::Select(s)) if s.arrow_label => CursorStyle::ClosedHand,
         Some(Gesture::Select(s)) if s.dragged => MOVE,
-        _ if me.space || me.app.active_tool.ty == ToolType::Hand => CursorStyle::OpenHand,
+        // (view mode: `CURSOR_TYPE.GRAB`, App.cursor.ts)
+        _ if me.space || me.app.active_tool.ty == ToolType::Hand || me.app.view_mode_enabled => CursorStyle::OpenHand,
         _ => me.hover_cursor,
     }
 }
@@ -218,7 +222,7 @@ fn wheel(me: &mut BoardView, ev: &ScrollEvent, window: &mut Window, cx: &mut Con
     };
     let pan = match &me.gesture { Some(Gesture::Pan { button, .. }) => Some(*button), _ => None };
     let w = super::viewport::Wheel { dx, dy, shift: ev.modifiers.shift, zoom_modifier: ev.modifiers.platform || ev.modifiers.control,
-        wheel_button: pan == Some(MouseButton::Middle), panning: pan.is_some(), mouse: false };
+        wheel_button: pan == Some(MouseButton::Middle), panning: pan.is_some(), mouse: me.app.input_device.resolve() == super::app_state::InputDevice::Mouse };
     let at = [f32::from(ev.position.x) as f64, f32::from(ev.position.y) as f64];
     let Some(next) = super::viewport::wheel_viewport(w, at, me.viewport(), me.canvas()) else { return };
     me.set_viewport(next, cx);
@@ -252,8 +256,8 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     // as is a press outside the frame name being edited (its blur)
     if me.frame_name.is_some() { super::frame_name::end(me, cx); }
     if me.gesture.is_some() { return; }
-    // panning: middle button, space, the hand tool
-    if ev.button == MouseButton::Middle || me.space || me.app.active_tool.ty == ToolType::Hand {
+    // panning: middle button, space, the hand tool, view mode (`AppPan`)
+    if ev.button == MouseButton::Middle || me.space || me.app.active_tool.ty == ToolType::Hand || me.app.view_mode_enabled {
         let v = me.viewport();
         me.gesture = Some(Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y), button: ev.button, engaged: true });
         cx.notify();
@@ -376,6 +380,7 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::Text(t) => tools::text::drag_text(me, t, p, mods),
         Gesture::TextPending(t) => tools::text::pending_drag(me, t, p, mods, window, cx),
         Gesture::ToolDrag(t) => tools::shape::tool_drag(me, t, ev.position, mods),
+        Gesture::Stats(mut d) => { super::chrome::stats::drag(me, &mut d, ev.position, mods.shift, cx); Some(Gesture::Stats(d)) }
         Gesture::ScrollBar { horizontal, last } => {
             // `handlePointerMoveOverScrollbars`
             let d = if horizontal { f32::from(ev.position.x - last.x) } else { f32::from(ev.position.y - last.y) } as f64;
@@ -416,6 +421,8 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
     match g {
         // released without a drag: a right-click
         Gesture::Pan { button: MouseButton::Right, engaged: false, .. } => { open_context_menu(me, pos, cx); return; }
+        // view mode: a click leaves nothing selected (`handleCanvasPointerUp`)
+        Gesture::Pan { button: MouseButton::Left, .. } if me.app.view_mode_enabled && !me.app.selected_element_ids.is_empty() => { me.clear_selection(); me.set_linear(None); me.commit(None, cx); }
         Gesture::Pan { .. } => {}
         Gesture::Select(s) => tools::selection::up(me, *s, p, mods, window, cx),
         Gesture::Shape(s) => tools::shape::up(me, s, p, mods, window, cx),
@@ -427,6 +434,7 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
         Gesture::ScrollBar { .. } => {}
         Gesture::TextPending(t) => tools::text::pending_up(me, t, p, mods, window, cx),
         Gesture::ToolDrag(t) => tools::shape::tool_drop(me, t, pos, window, cx),
+        Gesture::Stats(d) => super::chrome::stats::drag_end(me, &d, cx),
     }
     hover(me, pos, mods, window, cx);
     cx.notify();
@@ -439,6 +447,11 @@ pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window,
     // over a scroll bar: the default cursor, no hover (`isOverScrollBar`)
     if me.multi.is_none() && me.scroll_bar_at(pos).is_some() {
         if me.hover_cursor != CursorStyle::Arrow { me.hover_cursor = CursorStyle::Arrow; cx.notify(); }
+        return;
+    }
+    // view mode: nothing reacts to the pointer; it grabs
+    if me.app.view_mode_enabled {
+        if me.hover_cursor != CursorStyle::OpenHand { me.hover_cursor = CursorStyle::OpenHand; cx.notify(); }
         return;
     }
     let p = me.scene_point(pos);

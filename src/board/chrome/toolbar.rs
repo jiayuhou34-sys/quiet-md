@@ -83,7 +83,8 @@ fn tool_button(me: &BoardView, t: Tool, cx: &mut Context<BoardView>) -> Toggle {
     Toggle::new(SharedString::from(format!("board-tool-{t:?}"))).icon(tool_icon_name(t)).pressed(on).relative()
         .children(crate::devtools::anchor_probe(format!("board-tool-{t:?}")))
         // the hand hides its key (`hideKeyBinding`)
-        .when_some(tool_letter(t).filter(|_| t != Tool::Hand), |d, k| d.child(keybinding(k)))
+        // (zen mode: none, `.zen-mode .ToolIcon__keybinding`)
+        .when_some(tool_letter(t).filter(|_| t != Tool::Hand && !me.app.zen_mode_enabled), |d, k| d.child(keybinding(k)))
         .ex_tip(tool_label(t), tool_shortcut(t).as_deref())
         // a click gives the keys to the board; ↩ or space on the tool keeps them on the bar
         .on_click(cx.listener(move |me, ev: &ClickEvent, window, cx| if matches!(ev, ClickEvent::Keyboard(_)) { me.pick_tool(t, window, cx) } else { me.set_tool(t, window, cx) }))
@@ -113,7 +114,11 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
     (trigger, Some(at.into_any_element()))
 }
 
-pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoElement {
+/// The tool bar; none in view mode (`LayerUI`: `!viewModeEnabled`), and in
+/// zen mode without its face (`.zen-mode .App-toolbar`: no shadow; ours no
+/// background either, as upstream's transparent island).
+pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> Option<Div> {
+    if me.app.view_mode_enabled { return None; }
     let locked = me.tool_locked();
     let lock = Toggle::new("board-tool-lock").icon(if locked { "lock" } else { "lock-open" }).pressed(locked)
         .ex_tip(&format!("{} — Q", tr("绘制后保持所选的工具栏状态", "Keep selected tool active after drawing")), None)
@@ -123,6 +128,7 @@ pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoEl
     let tools = ToggleGroup::new("board-tools").children(MAIN.map(|t| tool_button(me, t, cx)))
         .on_move(move |i, window, cx| { let _ = board.update(cx, |me, cx| me.pick_tool(MAIN[i], window, cx)); });
     let tb = bar("board-toolbar").child(lock).child(ButtonGroupSeparator::new()).child(tools)
-        .child(ButtonGroupSeparator::new()).child(more).overlays(menu);
-    div().absolute().top(px(style::TOP_PADDING)).left_0().right_0().flex().justify_center().child(tb)
+        .child(ButtonGroupSeparator::new()).child(more).overlays(menu)
+        .when(me.app.zen_mode_enabled, |d| d.bg(transparent_black()).shadow(vec![]));
+    Some(div().absolute().top(px(style::TOP_PADDING)).left_0().right_0().flex().justify_center().child(tb))
 }

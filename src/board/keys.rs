@@ -23,7 +23,7 @@ actions!(board, [
     ZoomToFit, ZoomToSelection, ZoomToFitSelection, CopyAsPng, DistributeH, DistributeV, PageUp, PageDown, PageLeft, PageRight, Help, AlignTop, AlignBottom, AlignLeft, AlignRight, FontBigger, FontSmaller, SubmitText,
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
-    TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom,
+    TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom, ToggleZenMode, ToggleViewMode, ToggleStats, ToggleTheme,
 ]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -33,35 +33,43 @@ pub fn bind_keys(cx: &mut App) {
     let c = Some("Board && !TextField && !Menu && !Dialog");
     let nav = Some("Board && !TextField && !Menu && !Dialog && !Button && !Slider && !ColorPicker && !IconPicker");
     let pick = Some("Board && !TextField && !Menu && !Dialog && !ColorPicker");
+    // view mode (`ViewMode`) keeps the keys of the actions upstream marks
+    // `viewMode: true` (the zoom, the grid, the modes, help) and the page keys
+    let e = Some("Board && !TextField && !Menu && !Dialog && !ViewMode");
+    let nav_e = Some("Board && !TextField && !Menu && !Dialog && !Button && !Slider && !ColorPicker && !IconPicker && !ViewMode");
     // Written for the Mac; `shortcuts::pc_binding` turns cmd into ctrl elsewhere.
     cx.bind_keys([
         KeyBinding::new("escape", Escape, nav),
-        KeyBinding::new("enter", Enter, nav),
-        KeyBinding::new("cmd-enter", Enter, nav),
-        KeyBinding::new("cmd-z", Undo, c),
-        KeyBinding::new("cmd-shift-z", Redo, c),
-        KeyBinding::new("cmd-y", Redo, c),
-        KeyBinding::new("cmd-a", SelectAll, c),
-        KeyBinding::new("backspace", Delete, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("cmd-d", Duplicate, c),
-        KeyBinding::new("cmd-c", Copy, c),
-        KeyBinding::new("cmd-x", Cut, c),
-        KeyBinding::new("cmd-v", Paste, c),
-        KeyBinding::new("cmd-shift-v", PastePlain, c),
-        KeyBinding::new("cmd-alt-c", CopyStyles, c),
-        KeyBinding::new("cmd-alt-v", PasteStyles, c),
-        KeyBinding::new("cmd-g", Group, c),
-        KeyBinding::new("cmd-shift-g", Ungroup, c),
-        KeyBinding::new("cmd-]", BringForward, c),
-        KeyBinding::new("cmd-[", SendBackward, c),
-        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-]" } else { "cmd-shift-]" }, BringToFront, c),
-        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-[" } else { "cmd-shift-[" }, SendToBack, c),
-        KeyBinding::new("shift-h", FlipH, c),
-        KeyBinding::new("shift-v", FlipV, c),
-        KeyBinding::new("cmd-shift-l", ToggleLock, c),
+        KeyBinding::new("enter", Enter, nav_e),
+        KeyBinding::new("cmd-enter", Enter, nav_e),
+        KeyBinding::new("cmd-z", Undo, e),
+        KeyBinding::new("cmd-shift-z", Redo, e),
+        KeyBinding::new("cmd-y", Redo, e),
+        KeyBinding::new("cmd-a", SelectAll, e),
+        KeyBinding::new("backspace", Delete, e),
+        KeyBinding::new("delete", Delete, e),
+        KeyBinding::new("cmd-d", Duplicate, e),
+        KeyBinding::new("cmd-c", Copy, e),
+        KeyBinding::new("cmd-x", Cut, e),
+        KeyBinding::new("cmd-v", Paste, e),
+        KeyBinding::new("cmd-shift-v", PastePlain, e),
+        KeyBinding::new("cmd-alt-c", CopyStyles, e),
+        KeyBinding::new("cmd-alt-v", PasteStyles, e),
+        KeyBinding::new("cmd-g", Group, e),
+        KeyBinding::new("cmd-shift-g", Ungroup, e),
+        KeyBinding::new("cmd-]", BringForward, e),
+        KeyBinding::new("cmd-[", SendBackward, e),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-]" } else { "cmd-shift-]" }, BringToFront, e),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-[" } else { "cmd-shift-[" }, SendToBack, e),
+        KeyBinding::new("shift-h", FlipH, e),
+        KeyBinding::new("shift-v", FlipV, e),
+        KeyBinding::new("cmd-shift-l", ToggleLock, e),
         KeyBinding::new("cmd-'", ToggleGrid, c),
-        KeyBinding::new("alt-s", ToggleSnap, c),
+        KeyBinding::new("alt-s", ToggleSnap, e),
+        KeyBinding::new("alt-z", ToggleZenMode, c),
+        KeyBinding::new("alt-r", ToggleViewMode, c),
+        KeyBinding::new("alt-/", ToggleStats, c),
+        KeyBinding::new("shift-alt-d", ToggleTheme, c),
         KeyBinding::new("cmd-=", ZoomIn, c),
         KeyBinding::new("cmd-+", ZoomIn, c),
         KeyBinding::new("shift-=", ZoomIn, c),
@@ -75,39 +83,39 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-@", ZoomToSelection, pick),
         KeyBinding::new("shift-3", ZoomToFitSelection, pick),
         KeyBinding::new("shift-#", ZoomToFitSelection, pick),
-        KeyBinding::new("shift-alt-c", CopyAsPng, c),
-        KeyBinding::new("alt-h", DistributeH, c),
-        KeyBinding::new("alt-v", DistributeV, c),
+        KeyBinding::new("shift-alt-c", CopyAsPng, e),
+        KeyBinding::new("alt-h", DistributeH, e),
+        KeyBinding::new("alt-v", DistributeV, e),
         KeyBinding::new("pageup", PageUp, c),
         KeyBinding::new("pagedown", PageDown, c),
         KeyBinding::new("shift-pageup", PageLeft, c),
         KeyBinding::new("shift-pagedown", PageRight, c),
         KeyBinding::new("shift-?", Help, c),
         KeyBinding::new("?", Help, c),
-        KeyBinding::new("cmd-shift-up", AlignTop, c),
-        KeyBinding::new("cmd-shift-down", AlignBottom, c),
-        KeyBinding::new("cmd-shift-left", AlignLeft, c),
-        KeyBinding::new("cmd-shift-right", AlignRight, c),
-        KeyBinding::new("cmd-shift-.", FontBigger, c),
-        KeyBinding::new("cmd-shift->", FontBigger, c),
-        KeyBinding::new("cmd-shift-,", FontSmaller, c),
-        KeyBinding::new("cmd-shift-<", FontSmaller, c),
-        KeyBinding::new("left", NudgeLeft, nav),
-        KeyBinding::new("right", NudgeRight, nav),
-        KeyBinding::new("up", NudgeUp, nav),
-        KeyBinding::new("down", NudgeDown, nav),
-        KeyBinding::new("shift-left", NudgeLeftBig, nav),
-        KeyBinding::new("shift-right", NudgeRightBig, nav),
-        KeyBinding::new("shift-up", NudgeUpBig, nav),
-        KeyBinding::new("shift-down", NudgeDownBig, nav),
-        KeyBinding::new("cmd-left", FlowLeft, c),
-        KeyBinding::new("cmd-right", FlowRight, c),
-        KeyBinding::new("cmd-up", FlowUp, c),
-        KeyBinding::new("cmd-down", FlowDown, c),
-        KeyBinding::new("alt-left", NavLeft, c),
-        KeyBinding::new("alt-right", NavRight, c),
-        KeyBinding::new("alt-up", NavUp, c),
-        KeyBinding::new("alt-down", NavDown, c),
+        KeyBinding::new("cmd-shift-up", AlignTop, e),
+        KeyBinding::new("cmd-shift-down", AlignBottom, e),
+        KeyBinding::new("cmd-shift-left", AlignLeft, e),
+        KeyBinding::new("cmd-shift-right", AlignRight, e),
+        KeyBinding::new("cmd-shift-.", FontBigger, e),
+        KeyBinding::new("cmd-shift->", FontBigger, e),
+        KeyBinding::new("cmd-shift-,", FontSmaller, e),
+        KeyBinding::new("cmd-shift-<", FontSmaller, e),
+        KeyBinding::new("left", NudgeLeft, nav_e),
+        KeyBinding::new("right", NudgeRight, nav_e),
+        KeyBinding::new("up", NudgeUp, nav_e),
+        KeyBinding::new("down", NudgeDown, nav_e),
+        KeyBinding::new("shift-left", NudgeLeftBig, nav_e),
+        KeyBinding::new("shift-right", NudgeRightBig, nav_e),
+        KeyBinding::new("shift-up", NudgeUpBig, nav_e),
+        KeyBinding::new("shift-down", NudgeDownBig, nav_e),
+        KeyBinding::new("cmd-left", FlowLeft, e),
+        KeyBinding::new("cmd-right", FlowRight, e),
+        KeyBinding::new("cmd-up", FlowUp, e),
+        KeyBinding::new("cmd-down", FlowDown, e),
+        KeyBinding::new("alt-left", NavLeft, e),
+        KeyBinding::new("alt-right", NavRight, e),
+        KeyBinding::new("alt-up", NavUp, e),
+        KeyBinding::new("alt-down", NavDown, e),
         // in the text editor (`textWysiwyg`'s `onkeydown`): the zoom about the caret, the
         // font size, ⌘] / ⌘[ indenting as Tab / ⇧Tab (while the window's own keys are bound,
         // its actions on these keys are taken by the editor instead: `text_editor::element`)
@@ -183,6 +191,10 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &ToggleLock, w, cx| run(BoardAction::ToggleLock)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ToggleGrid, w, cx| run(BoardAction::ToggleGrid)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ToggleSnap, w, cx| run(BoardAction::ToggleSnap)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ToggleZenMode, w, cx| run(BoardAction::ToggleZenMode)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ToggleViewMode, w, cx| run(BoardAction::ToggleViewMode)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ToggleStats, w, cx| run(BoardAction::ToggleStats)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ToggleTheme, w, cx| run(BoardAction::ToggleAppearance)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ZoomIn, w, cx| run(BoardAction::ZoomIn)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ZoomOut, w, cx| run(BoardAction::ZoomOut)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ResetZoom, w, cx| run(BoardAction::ResetZoom)(me, w, cx)))
@@ -219,6 +231,9 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();
     let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
+    // view mode: of the tools only the hand (`onKeyDown`: `viewModeEnabled`
+    // takes no shape keys but the hand's and the laser's, which we lack)
+    if me.app.view_mode_enabled && !(key == "h" && !cmd && !m.alt && !m.control && !m.shift) { return; }
     // `onKeyDown`: ⌘⌫ asks to reset the canvas; G / S open the background /
     // stroke picker and ⇧F the font list, for the selection or the tool
     if cmd && !m.alt && matches!(key, "backspace" | "delete") { super::chrome::set_pop(Some(super::chrome::Pop::ClearCanvas), cx); cx.stop_propagation(); return; }

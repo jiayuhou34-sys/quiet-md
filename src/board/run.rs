@@ -21,6 +21,11 @@ use super::{FIT_OFFSETS, Hooks};
 use gpui::*;
 
 pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Context<BoardView>) {
+    // view mode runs only its own (`ActionManager`: `viewMode: true`)
+    if me.app.view_mode_enabled && !a.in_view_mode() { return; }
+    // the preferences kept in the app's (`prefs.rs`)
+    let pref = matches!(a, BoardAction::ToggleSnap | BoardAction::ToggleGrid | BoardAction::ToggleArrowBinding | BoardAction::ToggleShowHints | BoardAction::ToggleMidpointSnapping
+        | BoardAction::ToggleZenMode | BoardAction::ToggleStats | BoardAction::ToggleStatsPanel(_) | BoardAction::BoxSelection(_) | BoardAction::InputDevice(_));
     // viewport-only actions: no element copy, no store commit (its diff is
     // linear in the scene; the viewport isn't recorded anyway)
     match a {
@@ -35,6 +40,8 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             return;
         }
         BoardAction::ShowHelp => { me.help = !me.help; cx.notify(); return; }
+        // `actionToggleTheme`: the app's 外观 (its own ⌘⇧D handler)
+        BoardAction::ToggleAppearance => { cx.dispatch_action(&crate::app::ToggleDarkMode); return; }
         _ => {}
     }
     let m = me.m.clone();
@@ -145,8 +152,6 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::ToggleShowHints => {
             let mut a = app.clone();
             a.show_hints = !a.show_hints;
-            // boards opened later in this run start with it as left
-            super::SHOW_HINTS.store(a.show_hints, std::sync::atomic::Ordering::Relaxed);
             ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
         }
         BoardAction::ToggleMidpointSnapping => {
@@ -169,6 +174,25 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             }
             ActionResult::new(None, Some(a), CaptureUpdateAction::Eventually)
         }
+        BoardAction::ToggleZenMode => {
+            let mut a = app.clone();
+            a.zen_mode_enabled = !a.zen_mode_enabled;
+            ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
+        }
+        BoardAction::ToggleViewMode => view_mode(me, cx),
+        BoardAction::ToggleStats => {
+            let mut a = app.clone();
+            a.stats.open = !a.stats.open;
+            ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
+        }
+        BoardAction::ToggleStatsPanel(bit) => {
+            let mut a = app.clone();
+            a.stats.panels ^= bit;
+            ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
+        }
+        BoardAction::BoxSelection(m) => { let mut a = app.clone(); a.box_selection_mode = m; ActionResult::new(None, Some(a), CaptureUpdateAction::Never) }
+        BoardAction::InputDevice(d) => { let mut a = app.clone(); a.input_device = d; ActionResult::new(None, Some(a), CaptureUpdateAction::Never) }
+        BoardAction::ToggleAppearance => unreachable!(),
         BoardAction::InsertImage => { me.set_tool(super::action::Tool::Image, window, cx); return; }
         BoardAction::ToggleLinearEditor => {
             let sel = me.selected_elements();
@@ -183,8 +207,34 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
     let mut r = r;
     if me.sliding() { r.capture_update = CaptureUpdateAction::Eventually; }
     me.apply(r, cx);
+    if pref && let Err(e) = super::prefs::store(&me.app) { cx.emit(super::BoardEvent::Toast(crate::design::ToastTone::Error, format!("{}: {e}", crate::settings::tr("设置保存失败", "Saving settings failed")))); }
     // the editor follows style changes
     if style && let Some(t) = &mut me.text { t.restyle = true; }
+}
+
+/// `actionToggleViewMode` (⌥R): what's going on ends (`App.tsx`
+/// `componentDidUpdate` and the interaction resets on entering: the crop,
+/// the menus and popups, the unlock popup); the selection goes either way;
+/// a drawing tool gives way to the selection tool (view mode has no tool
+/// bar; upstream keeps it, but the left button pans regardless).
+fn view_mode(me: &mut BoardView, cx: &mut Context<BoardView>) -> ActionResult {
+    let on = !me.app.view_mode_enabled;
+    super::tools::crop::finish(me, cx);
+    me.menu = None;
+    me.help = false;
+    me.convert = None;
+    super::chrome::set_pop(None, cx);
+    me.clear_selection();
+    me.set_linear(None);
+    let mut a = me.app.clone();
+    a.view_mode_enabled = on;
+    a.active_locked_id = None;
+    if on && !matches!(a.active_tool.ty, ToolType::Selection | ToolType::Lasso | ToolType::Hand) {
+        a.active_tool = update_active_tool(&me.app, a.preferred_selection_tool.ty);
+        me.suggested = None;
+        me.snap_lines.clear();
+    }
+    ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
 }
 
 /// `actionDuplicateSelection` (⌘D): nothing mid-drag; the selected points
