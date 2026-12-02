@@ -69,7 +69,7 @@ fn backend() -> Backend {
     *B
 }
 /// `FDL_BOARD_PROF`: print each paint's backend, element count and times (tools/perf/board_bench.py).
-fn profiling() -> bool { static P: LazyLock<bool> = LazyLock::new(|| std::env::var_os("FDL_BOARD_PROF").is_some()); *P }
+pub(crate) fn profiling() -> bool { static P: LazyLock<bool> = LazyLock::new(|| std::env::var_os("FDL_BOARD_PROF").is_some()); *P }
 /// Auto: vello from this many visible elements on, back to GPUI below
 /// `VELLO_BELOW` (tools/perf/board-results.md); thumbnails from `THUMB_VELLO`.
 /// Measured on macOS; vello's fixed cost per frame is higher on Windows.
@@ -205,6 +205,8 @@ pub struct Painter {
     vello: Option<Box<vello::Vello>>,
     /// What the last vello frame showed (unchanged: shown again as is).
     vello_key: Option<u64>,
+    /// The eye dropper's one-pixel vello frame (`sample`).
+    probe: Option<Box<vello::Vello>>,
     /// Whether Xiaolai was here at the last paint (`clear` when it comes).
     xiaolai: bool,
     /// The grid's size and step when it shows (`renderGrid`: the board view
@@ -438,6 +440,38 @@ impl Painter {
         });
         if sources.busy() { window.request_animation_frame(); }
         if let Some(t) = prof { eprintln!("prof gpui {} shown, patched {patched}, {:.2} ms", shown.len(), t.elapsed().as_secs_f64() * 1e3); }
+    }
+
+    /// The color the scene shows at window point `at`, as painted at `view`
+    /// (the eye dropper: upstream reads the canvas pixel, `getImageData`):
+    /// the elements whose box holds the point, drawn by vello into one
+    /// device pixel over the canvas color. Not the grid or the overlay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sample(&mut self, scene: &Scene, files: &BTreeMap<String, FileData>, canvas: Hsla, dim: &FxHashMap<String, f32>, view: View, at: Point<Pixels>, window: &mut Window) -> BRgba {
+        let m = measure(window);
+        let opts = RenderOpts { frame_name: !self.screen_frame_names, ..RenderOpts::default() };
+        let p = view.to_scene(at);
+        let sf = window.scale_factor() as f64;
+        let o = view.origin;
+        let t = vello_cpu::kurbo::Affine::translate((0.5 - f32::from(at.x) as f64 * sf, 0.5 - f32::from(at.y) as f64 * sf)) * vello_cpu::kurbo::Affine::scale(sf)
+            * vello_cpu::kurbo::Affine::translate((f32::from(o.x) as f64, f32::from(o.y) as f64)) * vello_cpu::kurbo::Affine::scale(view.zoom as f64);
+        let mut probe = std::mem::take(&mut self.probe).unwrap_or_else(|| Box::new(vello::Vello::new()));
+        probe.begin(1, 1, canvas, t, view.zoom as f64);
+        let Painter { cache, trash, sources, .. } = self;
+        let mut src = |img: &ImageItem, need: f64, have: Option<u32>| match img.file_id.as_deref().and_then(|id| files.get(id)) { Some(fd) => sources.take(fd, need, have), None => Take::Same };
+        for e in renderable_elements(scene.elements_including_deleted(), scene) {
+            let fade = dim.get(&e.id).copied().unwrap_or(1.);
+            if fade <= 0. { continue; }
+            let c = Self::entry(cache, trash, e, scene, &*m, &opts);
+            let b = c.bounds;
+            if p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3] { continue; }
+            settle(c);
+            let Some(d) = c.display.clone() else { continue };
+            probe.element(c, &d, fade, canvas, &mut src, window);
+        }
+        let px = probe.pixel();
+        self.probe = Some(probe);
+        BRgba { r: px[0], g: px[1], b: px[2], a: 255 }
     }
 
     /// The vello frame for `shown` (re-shown as is while nothing changed).

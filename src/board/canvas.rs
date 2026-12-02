@@ -42,6 +42,10 @@ pub enum Gesture {
     TextPending(tools::text::Pending),
     /// A tool dragged out of the tool bar (`AppToolDrag`).
     ToolDrag(tools::shape::ToolDrag),
+    /// The laser's trail being drawn (`laserTrails`).
+    Laser,
+    /// A bucket fill armed at its press (`AppBucketFill.pending`).
+    Bucket([f64; 2]),
 }
 
 /// CSS `move` (`CURSOR_TYPE.MOVE`, vendor patch 0094). The eraser's round
@@ -166,8 +170,13 @@ pub fn capture_layer(me: &BoardView, cx: &mut Context<BoardView>) -> Option<Div>
     me.gesture.as_ref()?;
     let view = cx.entity().downgrade();
     let listen = canvas(|_, _, _| {}, move |_, _, window, _| {
+        let v2 = view.clone();
         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble { let _ = view.update(cx, |me, cx| moved(me, ev, window, cx)); }
+        });
+        // a pen stroke's trackpad pressure, wherever the pointer is
+        window.on_mouse_event(move |ev: &MousePressureEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble { let _ = v2.update(cx, |me, _| tools::freedraw::pressure(me, ev)); }
         });
     }).absolute().size_full();
     Some(div().absolute().inset_0().occlude().cursor(cursor(me)).on_scroll(cx.listener(wheel)).on_pinch(cx.listener(pinch)).child(listen))
@@ -180,6 +189,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_mouse_down(MouseButton::Middle, cx.listener(down))
         .on_mouse_down(MouseButton::Right, cx.listener(right_down))
         .on_mouse_move(cx.listener(moved))
+        .on_mouse_pressure(cx.listener(|me, ev: &MousePressureEvent, _, _| tools::freedraw::pressure(me, ev)))
         .on_mouse_up(MouseButton::Left, cx.listener(up))
         .on_mouse_up(MouseButton::Middle, cx.listener(up))
         .on_mouse_up(MouseButton::Right, cx.listener(up))
@@ -197,6 +207,8 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
             tools::flowchart::key_up(me, ev, window, cx);
         }))
         .on_modifiers_changed(cx.listener(|me, ev: &ModifiersChangedEvent, window, cx| {
+            // ⌥ with the bucket: its eye dropper while held (`openTemporaryEyeDropper` / `closeTemporaryEyeDropper`)
+            super::eye_dropper::bucket_alt(me, ev.modifiers.alt, window, cx);
             tools::flowchart::modifiers_changed(me, ev, window, cx);
             // holding ⌘ / Ctrl inverts the binding preference (`onKeyDown` /
             // `onKeyUp`)
@@ -283,6 +295,8 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
         ToolType::Arrow | ToolType::Line => tools::linear::down(me, p, mods, window, cx),
         ToolType::FreeDraw => tools::freedraw::down(me, p, mods, cx),
         ToolType::Eraser => tools::eraser::down(me, p, cx),
+        ToolType::Laser => tools::laser::down(me, p, cx),
+        ToolType::BucketFill => tools::bucket::down(me, p, cx),
         ToolType::Image => {}
         ToolType::Rectangle | ToolType::Diamond | ToolType::Ellipse | ToolType::Frame | ToolType::MagicFrame | ToolType::StickyNote => tools::shape::down(me, p, mods, cx),
         _ => {}
@@ -378,6 +392,8 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::Text(t) => tools::text::drag_text(me, t, p, mods),
         Gesture::TextPending(t) => tools::text::pending_drag(me, t, p, mods, window, cx),
         Gesture::ToolDrag(t) => tools::shape::tool_drag(me, t, ev.position, mods),
+        Gesture::Laser => tools::laser::drag(me, p, cx),
+        Gesture::Bucket(at) => Some(Gesture::Bucket(at)),
         Gesture::ScrollBar { horizontal, last } => {
             // `handlePointerMoveOverScrollbars`
             let d = if horizontal { f32::from(ev.position.x - last.x) } else { f32::from(ev.position.y - last.y) } as f64;
@@ -396,7 +412,7 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
 /// `BoardView::chrome_quiet` marks this event's notifications as leaving
 /// the chrome as it was (`chrome::ChromeView`): cleared once they've been
 /// through (effects run in order, so this runs after their observers).
-fn end_quiet(cx: &mut Context<BoardView>) {
+pub(crate) fn end_quiet(cx: &mut Context<BoardView>) {
     let board = cx.weak_entity();
     cx.defer(move |cx| { let _ = board.update(cx, |me, _| me.chrome_quiet.set(false)); });
 }
@@ -430,6 +446,8 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
         Gesture::ScrollBar { .. } => {}
         Gesture::TextPending(t) => tools::text::pending_up(me, t, p, mods, window, cx),
         Gesture::ToolDrag(t) => tools::shape::tool_drop(me, t, pos, window, cx),
+        Gesture::Laser => tools::laser::up(me, pos, window, cx),
+        Gesture::Bucket(at) => tools::bucket::up(me, at, cx),
     }
     hover(me, pos, mods, window, cx);
     cx.notify();
@@ -447,8 +465,8 @@ pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window,
     let p = me.scene_point(pos);
     let ty = me.app.active_tool.ty;
     if ty != ToolType::Text && me.text_tool_hover.take().is_some() { cx.notify(); }
-    // link icons answer the selection tools only
-    if !matches!(ty, ToolType::Selection | ToolType::Lasso) && me.links.hover.take().is_some() { cx.notify(); }
+    // link icons answer the selection tools and the laser only
+    if !matches!(ty, ToolType::Selection | ToolType::Lasso | ToolType::Laser) && me.links.hover.take().is_some() { cx.notify(); }
     // over the selected fixed-width text's handle: a pointer
     if matches!(ty, ToolType::Selection | ToolType::Lasso | ToolType::Text | ToolType::Eraser) && me.gesture.is_none() && tools::text::hits_auto_resize_handle(me, p) {
         if me.text_tool_hover.take().is_some() { cx.notify(); }
@@ -461,6 +479,8 @@ pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window,
         ToolType::Text => tools::text::hover(me, p, mods, cx),
         ToolType::Hand => CursorStyle::OpenHand,
         ToolType::Image => CursorStyle::Arrow,
+        // over a link icon the laser shows the pointer (`isLaserTool` in `handleCanvasPointerMove`)
+        ToolType::Laser => super::links::hover(me, p, cx).unwrap_or(CursorStyle::Crosshair),
         _ => CursorStyle::Crosshair,
     };
     origin_snap(me, p, mods, cx);

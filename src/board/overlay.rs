@@ -12,7 +12,8 @@
 //! selection color is `--color-selection` (#6965db, dark #b4b0ff), the other
 //! UI colors go through the dark-mode mapping (`getThemedColor`) as
 //! upstream's do, the binding highlight and snap lines use upstream's own
-//! dark values. Differs: no focus-point indicators, remote selections or
+//! dark values; the laser's trails are painted here too, red as upstream's
+//! SVG layer (not themed). Differs: no focus-point indicators, remote selections or
 //! search highlights; the lasso trail is the path itself (dashed 7/7, no
 //! taper), the eraser trail a 5px line without the fade.
 
@@ -32,6 +33,8 @@ use gpui::*;
 enum Prim {
     Poly { pts: Vec<Point<Pixels>>, closed: bool, stroke: Option<(Hsla, f32, Option<(f32, f32)>)>, fill: Option<Hsla> },
     Circle { c: Point<Pixels>, r: f32, fill: Option<Hsla>, stroke: Option<(Hsla, f32)> },
+    /// A filled path in window px (the laser's trail).
+    Fill { cmds: Vec<super::shape::PathCmd>, color: Hsla },
     /// A rounded rectangle, its 1px stroke inside (a scroll bar).
     RRect { b: Bounds<Pixels>, r: f32, fill: Hsla, stroke: Hsla },
 }
@@ -82,6 +85,21 @@ impl Overlay {
                         if *closed { pb.close(); }
                         if let Ok(path) = pb.build() { window.paint_path(path, *c); }
                     }
+                }
+                Prim::Fill { cmds, color } => {
+                    use super::shape::PathCmd;
+                    let q = |p: [f64; 2]| point(px(p[0] as f32), px(p[1] as f32));
+                    let mut pb = PathBuilder::fill();
+                    for c in cmds {
+                        match *c {
+                            PathCmd::MoveTo(a) => pb.move_to(q(a)),
+                            PathCmd::LineTo(a) => pb.line_to(q(a)),
+                            PathCmd::QuadTo(c1, a) => pb.curve_to(q(a), q(c1)),
+                            PathCmd::CubicTo(c1, c2, a) => pb.cubic_bezier_to(q(a), q(c1), q(c2)),
+                            PathCmd::Close => pb.close(),
+                        }
+                    }
+                    if let Ok(path) = pb.build() { window.paint_path(path, *color); }
                 }
                 Prim::RRect { b, r, fill, stroke } => {
                     window.paint_quad(quad(*b, Corners::all(px(*r)), *fill, Edges::all(px(1.)), *stroke, BorderStyle::Solid));
@@ -372,6 +390,13 @@ pub fn build(me: &BoardView) -> Overlay {
             o.line(pts, false, c, 5., None);
         }
         _ => {}
+    }
+    // the laser's trails (`AnimatedTrail`'s SVG path: `getSvgPathFromStroke` of
+    // the outline in viewport coordinates, filled `DEFAULT_LASER_COLOR`, no theme filter)
+    for t in &me.laser_paths {
+        let pts: Vec<[f64; 2]> = t.iter().map(|p| { let s = v.to_screen(*p); [f32::from(s.x) as f64, f32::from(s.y) as f64] }).collect();
+        let cmds = super::laser::get_svg_path_from_stroke(&pts, true);
+        if !cmds.is_empty() { o.prims.push(Prim::Fill { cmds, color: Hsla::from(rgb(0xff0000)) }); }
     }
     // the scroll bars (`renderScrollbars`: rgba(0,0,0,0.3), a white 80% edge,
     // themed; corners half their width)

@@ -1718,4 +1718,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("点击画布上的形状或粘贴链接。", "Nhấp vào một hình trên vùng vẽ hoặc dán liên kết."),
     ("这个画板不在文档库里，无法生成链接", "Bảng này không nằm trong thư viện nên không có liên kết"),
     ("已打开文档，但找不到链接的对象：它可能已被删除", "Đã mở tài liệu nhưng không tìm thấy đối tượng được liên kết: có thể nó đã bị xóa"),
+    ("激光笔", "Con trỏ laser"),
+    ("油漆桶", "Thùng sơn"),
+    ("从画布上取色", "Chọn màu từ vùng vẽ"),
+    ("这个区域太复杂，无法填充。", "Vùng này quá phức tạp để tô màu."),
+    ("这里找不到可填充的封闭区域。", "Không tìm thấy vùng khép kín nào để tô ở đây."),
 ];

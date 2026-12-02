@@ -1717,4 +1717,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("点击画布上的形状或粘贴链接。", "Tuvaldeki bir nesneye tıklayın veya bir bağlantıyı yapıştırın."),
     ("这个画板不在文档库里，无法生成链接", "Bu pano kitaplıkta değil, bu yüzden bağlantısı yok"),
     ("已打开文档，但找不到链接的对象：它可能已被删除", "Belge açıldı ancak bağlantılı nesne bulunamadı: silinmiş olabilir"),
+    ("激光笔", "Lazer işaretçisi"),
+    ("油漆桶", "Boya kovası"),
+    ("从画布上取色", "Tuvalden renk seç"),
+    ("这个区域太复杂，无法填充。", "Bu bölge doldurulamayacak kadar karmaşık."),
+    ("这里找不到可填充的封闭区域。", "Burada doldurulacak kapalı bir bölge bulunamadı."),
 ];

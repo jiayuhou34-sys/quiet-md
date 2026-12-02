@@ -1717,4 +1717,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("点击画布上的形状或粘贴链接。", "Cliquez sur une forme sur le canvas ou collez un lien."),
     ("这个画板不在文档库里，无法生成链接", "Ce tableau n’est pas dans la bibliothèque, il n’a donc pas de lien"),
     ("已打开文档，但找不到链接的对象：它可能已被删除", "Document ouvert, mais l’objet lié est introuvable : il a peut-être été supprimé"),
+    ("激光笔", "Pointeur laser"),
+    ("油漆桶", "Remplissage du seau"),
+    ("从画布上取色", "Choisir la couleur depuis le canevas"),
+    ("这个区域太复杂，无法填充。", "Cette région est trop complexe à remplir."),
+    ("这里找不到可填充的封闭区域。", "Impossible de trouver une région à remplir ici."),
 ];

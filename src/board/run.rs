@@ -94,6 +94,7 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::StrokeColor(c) => action_change_stroke_color(&els, &app, &c),
         BoardAction::BackgroundColor(c) => action_change_background_color(&els, &app, &c),
         BoardAction::ViewBackgroundColor(c) => action_change_view_background_color(&app, &c),
+        BoardAction::BucketFillColor(c) => { let mut a = app.clone(); a.current_item_background_color = c; ActionResult::new(None, Some(a), CaptureUpdateAction::Eventually) }
         BoardAction::CopyText => {
             let sel: Vec<_> = get_selected_elements(&els, &app.selected_element_ids, SelectedOpts { include_bound_text_element: true, ..Default::default() }).into_iter().cloned().collect();
             write_clipboard(get_text_from_elements(&sel, "\n\n"), cx);
