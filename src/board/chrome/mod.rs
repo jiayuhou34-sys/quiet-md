@@ -26,6 +26,8 @@ pub mod style;
 mod tip;
 mod toolbar;
 
+pub(crate) use properties::arrowhead_key;
+
 use super::BoardView;
 use crate::design;
 use gpui::prelude::FluentBuilder;

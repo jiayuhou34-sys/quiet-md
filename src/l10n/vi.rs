@@ -1648,4 +1648,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("复制相对路径", "Sao chép đường dẫn tương đối"),
     ("已复制路径", "Đã sao chép đường dẫn"),
     ("已复制相对路径", "Đã sao chép đường dẫn tương đối"),
+    ("移除画框", "Xóa khung"),
+    ("上下移动页面", "Chuyển trang lên/xuống"),
+    ("左右移动页面", "Chuyển trang trái/phải"),
+    ("压感", "Áp lực"),
+    ("恒定", "Cố định"),
+    ("可变", "Thay đổi"),
+    ("解除多边形", "Tách đa giác"),
+    ("样式已拷贝。", "Đã sao chép định dạng."),
 ];

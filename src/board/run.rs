@@ -28,8 +28,9 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::ZoomOut => return me.zoom_out(cx),
         BoardAction::ResetZoom => return me.reset_zoom(cx),
         BoardAction::ZoomToFit => return me.zoom_to_fit(cx),
-        BoardAction::ZoomToSelection => {
-            let r = action_zoom_to_fit_selection(me.scene.elements_including_deleted(), &me.app, me.canvas(), Some(FIT_OFFSETS), None);
+        BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection => {
+            let f = if a == BoardAction::ZoomToSelection { action_zoom_to_fit_selection_in_viewport } else { action_zoom_to_fit_selection };
+            let r = f(me.scene.elements_including_deleted(), &me.app, me.canvas(), Some(FIT_OFFSETS), None);
             if let Some(n) = r.app_state { me.set_viewport(n.viewport(), cx); }
             return;
         }
@@ -48,14 +49,22 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::Undo | BoardAction::Redo => { history(me, a == BoardAction::Undo, cx); return; }
         BoardAction::SelectAll => action_select_all(&els, &app),
         BoardAction::Deselect => action_deselect(&els, &app),
-        BoardAction::Delete => action_delete_selected(&els, &app, false),
-        BoardAction::Duplicate => action_duplicate_selection(&els, &app, &hooks),
+        BoardAction::Delete => {
+            if me.linear.as_ref().is_some_and(|l| l.is_editing) { delete_points(me, cx); return; }
+            action_delete_selected(&els, &app, false)
+        }
+        BoardAction::Duplicate => { duplicate(me, cx); return; }
         BoardAction::Copy => { copy(me, cx); return; }
         BoardAction::CopyAsSvg => { copy_picture(me, false, cx); return; }
         BoardAction::CopyAsPng => { copy_picture(me, true, cx); return; }
         BoardAction::Cut => { copy(me, cx); action_delete_selected(&els, &app, false) }
         BoardAction::Paste => { paste(me, false, window, cx); return; }
-        BoardAction::CopyStyles => { me.copied_styles = action_copy_styles(&els, &app); return; }
+        BoardAction::CopyStyles => {
+            me.copied_styles = action_copy_styles(&els, &app);
+            // (upstream's `toast.copyStyles`)
+            if !me.copied_styles.is_empty() { cx.emit(super::BoardEvent::Toast(crate::settings::tr("样式已拷贝。", "Copied styles.").into())); }
+            return;
+        }
         BoardAction::PasteStyles => action_paste_styles(&els, &app, &me.copied_styles.clone(), &*m, &hooks),
         BoardAction::Group => action_group(&els, &app),
         BoardAction::Ungroup => action_ungroup(&els, &app),
@@ -101,9 +110,11 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::TextAlign(t) => action_change_text_align(&els, &app, t, &*m, &hooks),
         BoardAction::VerticalAlign(v) => action_change_vertical_align(&els, &app, v, &*m, &hooks),
         BoardAction::Roundness(r) => action_change_roundness(&els, &app, if r { StrokeRoundness::Round } else { StrokeRoundness::Sharp }),
+        BoardAction::TogglePolygon => action_toggle_polygon(&els, &app),
+        BoardAction::FreedrawMode(v) => action_change_freedraw_mode(&els, &app, v),
         BoardAction::Arrowhead(end, h) => action_change_arrowhead(&els, &app, if end == End::Start { StartOrEnd::Start } else { StartOrEnd::End }, h),
         BoardAction::ArrowType(t) => action_change_arrow_type(&els, &app, t),
-        BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ShowHelp => unreachable!(),
+        BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection | BoardAction::ShowHelp => unreachable!(),
         BoardAction::ToggleGrid => {
             let mut a = app.clone();
             a.grid_mode_enabled = !a.grid_mode_enabled;
@@ -128,10 +139,18 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
         }
         BoardAction::ToggleToolLock => {
-            // `toggleLock`: locking a selection tool switches to it (upstream
-            // locks the current tool, and never the eraser / hand / lasso)
+            // `toggleLock`: locks the current tool; unlocking goes back to the
+            // preferred selection tool
             let mut a = app.clone();
-            a.active_tool.locked = !a.active_tool.locked;
+            let locked = !a.active_tool.locked;
+            if !locked { a.active_tool = update_active_tool(&app, app.preferred_selection_tool.ty); }
+            a.active_tool.locked = locked;
+            if !locked && app.active_tool.ty != a.active_tool.ty {
+                // what `setActiveTool` drops on leaving a drawing tool
+                me.suggested = None;
+                me.snap_lines.clear();
+                a.frame_to_highlight = None;
+            }
             ActionResult::new(None, Some(a), CaptureUpdateAction::Eventually)
         }
         BoardAction::InsertImage => { me.set_tool(super::action::Tool::Image, window, cx); return; }
@@ -150,6 +169,50 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
     me.apply(r, cx);
     // the editor follows style changes
     if style && let Some(t) = &mut me.text { t.restyle = true; }
+}
+
+/// `actionDuplicateSelection` (⌘D): nothing mid-drag; the selected points
+/// while a line is being edited (`duplicateSelectedPoints`); else the
+/// selection, then (`advanceListMarkers`, after the commit, as its own undo
+/// step) the duplicated list items numbered on.
+fn duplicate(me: &mut BoardView, cx: &mut Context<BoardView>) {
+    if me.gesture.as_ref().is_some_and(|g| matches!(g, super::canvas::Gesture::Select(s) if s.dragged)) { return; }
+    let m = me.m.clone();
+    let hooks = Hooks(&*m);
+    if let Some(le) = me.linear.clone().filter(|l| l.is_editing) {
+        let Some(next) = le.duplicate_selected_points(&mut me.scene, &hooks) else { return };
+        me.set_linear(Some(next));
+        me.commit(Some(CaptureUpdateAction::Immediately), cx);
+        return;
+    }
+    let before: rustc_hash::FxHashSet<String> = me.scene.elements_including_deleted().iter().map(|e| e.id.clone()).collect();
+    let r = action_duplicate_selection(me.scene.elements_including_deleted(), &me.app, &hooks);
+    me.apply(r, cx);
+    let dups: Vec<String> = me.scene.elements_including_deleted().iter().filter(|e| !before.contains(&e.id)).map(|e| e.id.clone()).collect();
+    if !super::list_marker::advance_duplicated_list_markers(&dups, &mut me.scene, &*m).is_empty() {
+        me.commit(Some(CaptureUpdateAction::Immediately), cx);
+    }
+}
+
+/// `actionDeleteSelected` while a line is being edited: its selected points
+/// (none: nothing, as deleting the line is most likely a slip), all of them
+/// the line; the point before the first deleted one is selected after.
+fn delete_points(me: &mut BoardView, cx: &mut Context<BoardView>) {
+    let Some(le) = me.linear.clone() else { return };
+    let Some(sel) = le.selected_points_indices.clone().filter(|s| !s.is_empty()) else { return };
+    let m = me.m.clone();
+    let hooks = Hooks(&*m);
+    let n = me.scene.get_non_deleted_element(&le.element_id).and_then(|e| e.points().map(|p| p.len())).unwrap_or(0);
+    if sel.len() < n { super::linear::delete_points(&mut me.scene, &le.element_id, &sel, Some(&le), &hooks); }
+    let gone = sel.len() >= n || me.scene.get_element(&le.element_id).is_none_or(|e| e.is_deleted || e.points().is_none_or(|p| p.len() < 2));
+    if gone {
+        me.scene.mutate_element(&le.element_id, true, |e| e.is_deleted = true);
+        me.clear_selection();
+        me.set_linear(None);
+    } else {
+        me.set_linear(Some(super::linear::LinearElementEditor { selected_points_indices: Some(vec![sel[0].saturating_sub(1)]), ..le }));
+    }
+    me.commit(Some(CaptureUpdateAction::Immediately), cx);
 }
 
 /// The font list's hover (`onHover` / `onLeave`): back to the elements as

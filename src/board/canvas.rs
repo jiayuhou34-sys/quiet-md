@@ -16,15 +16,17 @@ use super::consts::DEFAULT_COLLISION_THRESHOLD;
 use super::handles::has_bounding_box;
 use super::tools;
 use super::types::Element;
-use super::viewport::{Viewport, get_normalized_zoom, get_viewport_for_zoom, zoom_by_pinch};
+use super::viewport::{Viewport, zoom_by_pinch};
 use gpui::*;
 use rustc_hash::FxHashMap;
 
 /// The gesture in progress, from pointer down to up (`PointerDownState`
 /// plus the tool's transients).
 pub enum Gesture {
-    /// Dragging the canvas: the pointer and scroll it started at.
-    Pan { from: Point<Pixels>, scroll: (f64, f64) },
+    /// Dragging the canvas (`AppPan`): the pointer and scroll it started at,
+    /// the button. The right button pans only once it has moved past
+    /// `RIGHT_PAN_THRESHOLD` (`engaged`); released before, it is a right-click.
+    Pan { from: Point<Pixels>, scroll: (f64, f64), button: MouseButton, engaged: bool },
     Select(Box<tools::selection::SelectGesture>),
     Shape(tools::shape::ShapeGesture),
     Linear(tools::linear::LinearGesture),
@@ -34,6 +36,14 @@ pub enum Gesture {
     /// A new free text being dragged out to a width.
     Text(tools::text::TextDrag),
 }
+
+/// CSS `move` (`CURSOR_TYPE.MOVE`, vendor patch 0094). The eraser's round
+/// cursor (`applyEraser`, a drawn image) has no GPUI counterpart: it stays the
+/// crosshair the other drawing tools show.
+pub(crate) const MOVE: CursorStyle = CursorStyle::Move;
+
+/// `SECONDARY_BUTTON_PAN_THRESHOLD` (px).
+const RIGHT_PAN_THRESHOLD: f32 = 5.;
 
 /// Pointer modifiers as upstream reads them off events.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -87,13 +97,14 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
     .size_full()
 }
 
-/// `cursor.ts`: what the gesture or the hover asks for.
+/// `App.cursor.ts`: what the gesture or the hover asks for.
 pub fn cursor(me: &BoardView) -> CursorStyle {
     match &me.gesture {
-        Some(Gesture::Pan { .. }) => CursorStyle::ClosedHand,
+        Some(Gesture::Pan { engaged: true, .. }) => CursorStyle::ClosedHand,
+        Some(Gesture::Pan { .. }) => me.hover_cursor,
         Some(Gesture::Select(s)) if s.resize.is_some() => me.hover_cursor,
         Some(Gesture::Select(s)) if s.arrow_label => CursorStyle::ClosedHand,
-        Some(Gesture::Select(s)) if s.dragged => CursorStyle::Arrow,
+        Some(Gesture::Select(s)) if s.dragged => MOVE,
         _ if me.space || me.app.active_tool.ty == ToolType::Hand => CursorStyle::OpenHand,
         _ => me.hover_cursor,
     }
@@ -107,6 +118,7 @@ pub fn css_cursor(s: &str) -> CursorStyle {
         "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
         "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
         "grab" => CursorStyle::OpenHand,
+        "move" => MOVE,
         _ => CursorStyle::Arrow,
     }
 }
@@ -139,8 +151,10 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_mouse_move(cx.listener(moved))
         .on_mouse_up(MouseButton::Left, cx.listener(up))
         .on_mouse_up(MouseButton::Middle, cx.listener(up))
+        .on_mouse_up(MouseButton::Right, cx.listener(up))
         .on_mouse_up_out(MouseButton::Left, cx.listener(up))
         .on_mouse_up_out(MouseButton::Middle, cx.listener(up))
+        .on_mouse_up_out(MouseButton::Right, cx.listener(up))
         .on_drop(cx.listener(|me, paths: &ExternalPaths, window, cx| tools::image::drop_files(me, paths.paths().to_vec(), window, cx)))
         .on_key_down(cx.listener(|me, ev: &KeyDownEvent, window, cx| {
             // (a space typed in a field isn't panning)
@@ -148,6 +162,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         }))
         .on_key_up(cx.listener(|me, ev: &KeyUpEvent, window, cx| {
             if ev.keystroke.key == "space" && me.space { me.space = false; cx.notify(); }
+            super::keys::key_up(me, ev, cx);
             tools::flowchart::key_up(me, ev, window, cx);
         }))
         .on_modifiers_changed(cx.listener(|me, ev: &ModifiersChangedEvent, window, cx| {
@@ -162,26 +177,23 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         }))
 }
 
-/// `handleWheel`: GPUI's deltas point the other way from the DOM's.
+/// `AppWheel.handle` (core `wheel_viewport`): GPUI's deltas point the other
+/// way from the DOM's. The wheel button counts as held while the middle
+/// button's drag-pan runs (GPUI's scroll events don't say which buttons are
+/// down; a middle press always starts that pan here); its zoom moves the
+/// pan's anchor along, so the pan goes on from the new view.
 fn wheel(me: &mut BoardView, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<BoardView>) {
     let (dx, dy) = match ev.delta {
         ScrollDelta::Pixels(p) => (-f32::from(p.x) as f64, -f32::from(p.y) as f64),
         ScrollDelta::Lines(l) => (-l.x as f64 * 40., -l.y as f64 * 40.),
     };
-    let v = me.viewport();
-    if ev.modifiers.platform || ev.modifiers.control {
-        // zoom about the pointer, upstream's curve
-        let sign = dy.signum();
-        let max_step = super::consts::ZOOM_STEP * 100.;
-        let delta = if dy.abs() > max_step { max_step * sign } else { dy };
-        let mut z = v.zoom - delta / 100.;
-        z += v.zoom.max(1.).log10() * -sign * (dy.abs() / 20.).min(1.);
-        let next = get_viewport_for_zoom(f32::from(ev.position.x) as f64, f32::from(ev.position.y) as f64, get_normalized_zoom(z), v, me.canvas());
-        me.set_viewport(next, cx);
-        return;
-    }
-    let (dx, dy) = if ev.modifiers.shift && dx == 0. { (dy, 0.) } else { (dx, dy) };
-    me.set_viewport(Viewport { scroll_x: v.scroll_x - dx / v.zoom, scroll_y: v.scroll_y - dy / v.zoom, ..v }, cx);
+    let pan = match &me.gesture { Some(Gesture::Pan { button, .. }) => Some(*button), _ => None };
+    let w = super::viewport::Wheel { dx, dy, shift: ev.modifiers.shift, zoom_modifier: ev.modifiers.platform || ev.modifiers.control,
+        wheel_button: pan == Some(MouseButton::Middle), panning: pan.is_some(), mouse: false };
+    let at = [f32::from(ev.position.x) as f64, f32::from(ev.position.y) as f64];
+    let Some(next) = super::viewport::wheel_viewport(w, at, me.viewport(), me.canvas()) else { return };
+    me.set_viewport(next, cx);
+    if let Some(Gesture::Pan { from, scroll, .. }) = &mut me.gesture { (*from, *scroll) = (ev.position, (next.scroll_x, next.scroll_y)); }
 }
 
 /// A trackpad pinch (macOS magnify): zoom about the fingers. (Browsers turn
@@ -209,7 +221,7 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     // panning: middle button, space, the hand tool
     if ev.button == MouseButton::Middle || me.space || me.app.active_tool.ty == ToolType::Hand {
         let v = me.viewport();
-        me.gesture = Some(Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y) });
+        me.gesture = Some(Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y), button: ev.button, engaged: true });
         cx.notify();
         return;
     }
@@ -232,12 +244,25 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     cx.notify();
 }
 
-/// `handleCanvasContextMenu`: selects what's under the pointer (unless it's
-/// part of the selection) and opens the menu.
+/// The right button (`AppPan.start`, secondary): a pan once it moves past
+/// the threshold, else a right-click whose menu opens on release (macOS
+/// sends the menu event with the press; upstream swallows it there and
+/// opens the menu on release).
 fn right_down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.focus(window, cx);
+    me.pointer = ev.position;
     me.finish_pending(window, cx);
-    let p = me.scene_point(ev.position);
+    if me.gesture.is_some() { return; }
+    me.menu = None;
+    let v = me.viewport();
+    me.gesture = Some(Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y), button: MouseButton::Right, engaged: false });
+    cx.notify();
+}
+
+/// `handleCanvasContextMenu`: selects what's under the pointer (unless it's
+/// part of the selection) and opens the menu.
+fn open_context_menu(me: &mut BoardView, pos: Point<Pixels>, cx: &mut Context<BoardView>) {
+    let p = me.scene_point(pos);
     let hit = me.element_at(p, false, false).map(|e| e.id.clone());
     let on_selection = match hit {
         Some(id) => {
@@ -256,7 +281,7 @@ fn right_down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: 
             !me.app.selected_element_ids.is_empty()
         }
     };
-    me.menu = Some((ev.position, on_selection));
+    me.menu = Some((pos, on_selection));
     cx.notify();
 }
 
@@ -280,11 +305,19 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
     let select = matches!(g, Gesture::Select(_));
     let p = me.scene_point(ev.position);
     let g = match g {
-        Gesture::Pan { from, scroll } => {
+        Gesture::Pan { from, scroll, button, engaged: false } => {
+            // a right-click until the pointer travels far enough for a drag;
+            // the pan starts there (the threshold isn't caught up)
+            let d = ev.position - from;
+            let far = f32::from(d.x).hypot(f32::from(d.y)) > RIGHT_PAN_THRESHOLD;
+            let v = me.viewport();
+            Some(if far { Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y), button, engaged: true } } else { Gesture::Pan { from, scroll, button, engaged: false } })
+        }
+        Gesture::Pan { from, scroll, button, engaged } => {
             let v = me.viewport();
             let (dx, dy) = (f32::from(ev.position.x - from.x) as f64, f32::from(ev.position.y - from.y) as f64);
             me.set_viewport(Viewport { scroll_x: scroll.0 + dx / v.zoom, scroll_y: scroll.1 + dy / v.zoom, ..v }, cx);
-            Some(Gesture::Pan { from, scroll })
+            Some(Gesture::Pan { from, scroll, button, engaged })
         }
         Gesture::Select(s) => tools::selection::drag(me, *s, p, mods, window, cx),
         Gesture::Shape(s) => tools::shape::drag(me, s, p, mods, cx),
@@ -311,6 +344,9 @@ fn end_quiet(cx: &mut Context<BoardView>) {
 
 fn up(me: &mut BoardView, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.pointer = ev.position;
+    // only the button the gesture went with ends it
+    let ends = match &me.gesture { Some(Gesture::Pan { button, .. }) => *button == ev.button, Some(_) => ev.button == MouseButton::Left, None => true };
+    if !ends { return; }
     finish(me, ev.position, Mods::of(&ev.modifiers), window, cx);
 }
 
@@ -320,6 +356,8 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
     me.snap_lines.clear();
     me.app.frame_to_highlight = None;
     match g {
+        // released without a drag: a right-click
+        Gesture::Pan { button: MouseButton::Right, engaged: false, .. } => { open_context_menu(me, pos, cx); return; }
         Gesture::Pan { .. } => {}
         Gesture::Select(s) => tools::selection::up(me, *s, p, mods, window, cx),
         Gesture::Shape(s) => tools::shape::up(me, s, p, mods, window, cx),

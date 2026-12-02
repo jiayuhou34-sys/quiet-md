@@ -1,6 +1,7 @@
 //! The board's keyboard, after Excalidraw `actions/shortcuts.ts`, the
 //! actions' `keyTest`s (`actions/manager.tsx` runs them) and `App.tsx`'s
-//! `onKeyDown` (tool keys, Q, arrows, Enter, Escape) @ 3a317b5. Bindings
+//! `onKeyDown` / `onKeyUp` (tool keys, Q, arrows, page keys, Enter, Escape)
+//! @ 3a317b5. Bindings
 //! live in the `Board` context, outside text fields, so they win over the
 //! document's while the board is open; window-level keys (⌘W, ⌘Q) aren't
 //! bound here and still work. Tool letters and digits come as key-down
@@ -19,7 +20,7 @@ use gpui::*;
 actions!(board, [
     Escape, Enter, Undo, Redo, SelectAll, Delete, Duplicate, Copy, Cut, Paste, PastePlain, CopyStyles, PasteStyles, Group, Ungroup,
     BringForward, SendBackward, BringToFront, SendToBack, FlipH, FlipV, ToggleLock, ToggleGrid, ToggleSnap, ZoomIn, ZoomOut, ResetZoom,
-    ZoomToFit, ZoomToSelection, Help, AlignTop, AlignBottom, AlignLeft, AlignRight, FontBigger, FontSmaller, SubmitText,
+    ZoomToFit, ZoomToSelection, ZoomToFitSelection, CopyAsPng, DistributeH, DistributeV, PageUp, PageDown, PageLeft, PageRight, Help, AlignTop, AlignBottom, AlignLeft, AlignRight, FontBigger, FontSmaller, SubmitText,
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
 ]);
@@ -66,6 +67,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-!", ZoomToFit, c),
         KeyBinding::new("shift-2", ZoomToSelection, c),
         KeyBinding::new("shift-@", ZoomToSelection, c),
+        KeyBinding::new("shift-3", ZoomToFitSelection, c),
+        KeyBinding::new("shift-#", ZoomToFitSelection, c),
+        KeyBinding::new("shift-alt-c", CopyAsPng, c),
+        KeyBinding::new("alt-h", DistributeH, c),
+        KeyBinding::new("alt-v", DistributeV, c),
+        KeyBinding::new("pageup", PageUp, c),
+        KeyBinding::new("pagedown", PageDown, c),
+        KeyBinding::new("shift-pageup", PageLeft, c),
+        KeyBinding::new("shift-pagedown", PageRight, c),
         KeyBinding::new("shift-?", Help, c),
         KeyBinding::new("?", Help, c),
         KeyBinding::new("cmd-shift-up", AlignTop, c),
@@ -131,7 +141,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &Undo, w, cx| run(BoardAction::Undo)(me, w, cx)))
         .on_action(cx.listener(|me, _: &Redo, w, cx| run(BoardAction::Redo)(me, w, cx)))
         .on_action(cx.listener(|me, _: &SelectAll, w, cx| run(BoardAction::SelectAll)(me, w, cx)))
-        .on_action(cx.listener(|me, _: &Delete, w, cx| delete(me, w, cx)))
+        .on_action(cx.listener(|me, _: &Delete, w, cx| run(BoardAction::Delete)(me, w, cx)))
         .on_action(cx.listener(|me, _: &Duplicate, w, cx| run(BoardAction::Duplicate)(me, w, cx)))
         .on_action(cx.listener(|me, _: &Copy, w, cx| run(BoardAction::Copy)(me, w, cx)))
         .on_action(cx.listener(|me, _: &Cut, w, cx| run(BoardAction::Cut)(me, w, cx)))
@@ -155,6 +165,14 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &ResetZoom, w, cx| run(BoardAction::ResetZoom)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ZoomToFit, w, cx| run(BoardAction::ZoomToFit)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ZoomToSelection, w, cx| run(BoardAction::ZoomToSelection)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ZoomToFitSelection, w, cx| run(BoardAction::ZoomToFitSelection)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &CopyAsPng, w, cx| run(BoardAction::CopyAsPng)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &DistributeH, w, cx| run(BoardAction::Distribute(Axis::X))(me, w, cx)))
+        .on_action(cx.listener(|me, _: &DistributeV, w, cx| run(BoardAction::Distribute(Axis::Y))(me, w, cx)))
+        .on_action(cx.listener(|me, _: &PageUp, _, cx| page(me, false, false, cx)))
+        .on_action(cx.listener(|me, _: &PageDown, _, cx| page(me, true, false, cx)))
+        .on_action(cx.listener(|me, _: &PageLeft, _, cx| page(me, false, true, cx)))
+        .on_action(cx.listener(|me, _: &PageRight, _, cx| page(me, true, true, cx)))
         .on_action(cx.listener(|me, _: &Help, w, cx| run(BoardAction::ShowHelp)(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignTop, w, cx| run(BoardAction::Align(Axis::Y, Position::Start))(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignBottom, w, cx| run(BoardAction::Align(Axis::Y, Position::End))(me, w, cx)))
@@ -174,6 +192,8 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();
     let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
+    // `IconPicker`: an open arrowhead picker takes its letters and Tab
+    if !m.platform && !m.control && !m.alt && (key == "tab" || key.len() == 1) && super::chrome::arrowhead_key(me, key, m.shift, window, cx) { cx.stop_propagation(); return; }
     // `onKeyDown`: ⌘⌫ asks to reset the canvas; G / S open the background /
     // stroke picker and ⇧F the font list, for the selection or the tool
     if cmd && !m.alt && matches!(key, "backspace" | "delete") { super::chrome::set_pop(Some(super::chrome::Pop::ClearCanvas), cx); cx.stop_propagation(); return; }
@@ -193,13 +213,25 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
         return;
     }
     if m.platform || m.control || m.alt || m.shift || ev.is_held { return; }
+    // not while something is being drawn, boxed or dragged (`newElement`,
+    // `selectionElement`, `selectedElementsAreBeingDragged`); a pan is fine
+    if me.gesture.as_ref().is_some_and(|g| !matches!(g, super::canvas::Gesture::Pan { .. })) { return; }
     if key == "q" { me.run(BoardAction::ToggleToolLock, window, cx); cx.stop_propagation(); return; }
+    // the pen also takes X (`letterKey: [P, X]`)
+    let key = if key == "x" { "p" } else { key };
     let tools = [Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::Image, Tool::Eraser, Tool::Hand, Tool::Frame, Tool::StickyNote];
     let hit = tools.into_iter().find(|t| t.shortcut().is_some_and(|(l, n)| l == key || n.is_some_and(|n| n.to_string() == key)));
     if let Some(t) = hit {
         // toggle tools go back when pressed again
         if t == Tool::Image {
             me.run(BoardAction::InsertImage, window, cx);
+        } else if t == Tool::Arrow && me.tool() == Tool::Arrow {
+            // the arrow tool again: the next arrow type (sharp → round → elbow)
+            me.app.current_item_arrow_type = me.app.current_item_arrow_type.next();
+            me.commit(None, cx);
+        } else if t == Tool::Selection {
+            // V / 1: whichever selection tool is preferred
+            me.set_tool(super::tool_of(me.app.preferred_selection_tool.ty), window, cx);
         } else if matches!(t, Tool::Hand | Tool::Eraser) && me.tool() == t {
             let back = me.app.active_tool.last_active_tool.map(super::tool_of).unwrap_or(Tool::Selection);
             me.set_tool(back, window, cx);
@@ -239,9 +271,10 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     me.close(window, cx);
 }
 
-/// Enter: edit the selected text or label, open the line editor (⌘ for
-/// arrows), rename a frame.
+/// Enter: close an open arrowhead picker; edit the selected text or label,
+/// open the line editor (⌘ for arrows), rename a frame.
 fn enter(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
+    if super::chrome::arrowhead_key(me, "enter", false, window, cx) { return; }
     if me.multi.is_some() { super::tools::linear::finalize(me, cx); return; }
     if super::tools::crop::finish(me, cx) { return; }
     let sel: Vec<_> = me.selected_elements().into_iter().cloned().collect();
@@ -263,31 +296,32 @@ fn enter(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
     }
 }
 
-/// Delete / Backspace: the selected points while editing a line, else the
-/// selection.
-fn delete(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
-    if let Some(le) = me.linear.clone().filter(|l| l.is_editing) && let Some(sel) = le.selected_points_indices.clone().filter(|s| !s.is_empty()) {
-        {
-            let m = me.m.clone();
-            let hooks = Hooks(&*m);
-            super::linear::delete_points(&mut me.scene, &le.element_id, &sel, Some(&le), &hooks);
-            let gone = me.scene.get_element(&le.element_id).is_none_or(|e| e.is_deleted || e.points().is_none_or(|p| p.len() < 2));
-            if gone {
-                me.scene.mutate_element(&le.element_id, true, |e| e.is_deleted = true);
-                me.clear_selection();
-                me.set_linear(None);
-            } else {
-                me.set_linear(Some(super::linear::LinearElementEditor { selected_points_indices: None, ..le }));
-            }
-            me.commit(Some(CaptureUpdateAction::Immediately), cx);
-            return;
-        }
-    }
-    me.run(BoardAction::Delete, window, cx);
+/// PageUp / PageDown (⇧: left / right): a page (`maybeHandlePageScrollKeyDown`).
+fn page(me: &mut BoardView, down: bool, shift: bool, cx: &mut Context<BoardView>) {
+    let v = super::viewport::page_scroll(me.viewport(), me.canvas(), down, shift);
+    me.set_viewport(v, cx);
 }
 
-/// Arrow keys: move the selection one pixel (Shift: 5), or a grid step.
-fn nudge(me: &mut BoardView, dir: [f64; 2], big: bool, _: &mut Window, cx: &mut Context<BoardView>) {
+/// A key comes up (`onKeyUp`): after arrow keys moved the selection, the
+/// moved arrows' bindings settle (`bindOrUnbindBindingElements` and the fixed
+/// points) and the moves become one undo step, however long the key was held.
+pub fn key_up(me: &mut BoardView, ev: &KeyUpEvent, cx: &mut Context<BoardView>) {
+    if !matches!(ev.keystroke.key.as_str(), "left" | "right" | "up" | "down") || !std::mem::take(&mut me.nudged) { return; }
+    let m = me.m.clone();
+    let hooks = Hooks(&*m);
+    let ctx = super::binding::BindingCtx { hooks: &hooks, ..super::binding::BindingCtx::from_app(&me.app) };
+    let sel: Vec<String> = me.selected_elements().iter().map(|e| e.id.clone()).collect();
+    super::binding::rebind_after_nudge(&sel, &mut me.scene, &ctx);
+    me.store.schedule_capture();
+    me.commit(None, cx);
+}
+
+/// Arrow keys: move the selection one pixel (Shift: 5), or a grid step; the
+/// step isn't an undo step yet (`key_up` makes it one). With an arrowhead
+/// picker open they move in it instead.
+fn nudge(me: &mut BoardView, dir: [f64; 2], big: bool, window: &mut Window, cx: &mut Context<BoardView>) {
+    let key = match dir { [x, _] if x < 0. => "left", [x, _] if x > 0. => "right", [_, y] if y < 0. => "up", _ => "down" };
+    if !big && super::chrome::arrowhead_key(me, key, false, window, cx) { return; }
     let grid = me.app.grid_mode_enabled.then_some(me.app.grid_size);
     let step = match grid { Some(g) => if big { ELEMENT_TRANSLATE_AMOUNT } else { g }, None => if big { ELEMENT_SHIFT_TRANSLATE_AMOUNT } else { ELEMENT_TRANSLATE_AMOUNT } };
     let (dx, dy) = (dir[0] * step, dir[1] * step);
@@ -307,5 +341,6 @@ fn nudge(me: &mut BoardView, dir: [f64; 2], big: bool, _: &mut Window, cx: &mut 
     }
     super::binding::move_frame_arrows(&frame_arrows, [dx, dy], &mut me.scene, None, &hooks);
     super::frame::remove_arrows_without_end_in_frame(&moved, &mut me.scene);
-    me.commit(Some(CaptureUpdateAction::Immediately), cx);
+    me.nudged = true;
+    me.commit(None, cx);
 }

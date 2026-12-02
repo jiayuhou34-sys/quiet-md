@@ -7,7 +7,9 @@
 //! keys `design::Kbd`s; the confirmation `Dialog::alert` with outline Cancel
 //! and destructive Confirm.
 //! Differs: no header links (docs, blog, GitHub, YouTube); only the
-//! shortcuts the board has, plus 退出画板 (Esc).
+//! shortcuts the board has, plus 退出画板 (Esc). Like upstream it leaves out
+//! ⇧3 (zoom to fit the selection), ⌥H / ⌥V (distribute) and X (the pen),
+//! which work all the same.
 
 use super::*;
 use crate::board::action::{BoardAction, Tool};
@@ -49,6 +51,8 @@ fn view() -> Vec<Row> {
         r(tr("重置缩放", "Reset zoom"), &["CtrlOrCmd+0"]),
         r(tr("缩放以适应所有元素", "Zoom to fit all elements"), &["Shift+1"]),
         r(tr("缩放到选区", "Zoom to selection"), &["Shift+2"]),
+        Row(tr("上下移动页面", "Move page up/down"), vec!["PgUp/PgDn".into()], false),
+        Row(tr("左右移动页面", "Move page left/right"), vec![shortcut("Shift+PgUp/PgDn")], false),
         r(tr("吸附至对象", "Snap to objects"), &["Alt+S"]),
         r(tr("切换网格显示", "Toggle grid"), &["CtrlOrCmd+'"]),
         r(tr("退出画板", "Exit board"), &["Esc"]),
@@ -73,6 +77,7 @@ fn editor() -> Vec<Row> {
         Row(tr("添加元素到选区", "Add element to selection"), vec![with("Shift", click)], false),
         Row(tr("深度选择", "Deep select"), vec![with("CtrlOrCmd", click)], false),
         Row(tr("在方框内深度选择并避免拖拽", "Deep select within box, and prevent dragging"), vec![with("CtrlOrCmd", drag)], false),
+        r(tr("复制为 PNG 到剪贴板", "Copy to clipboard as PNG"), &["Shift+Alt+C"]),
         r(tr("拷贝样式", "Copy styles"), &["CtrlOrCmd+Alt+C"]),
         r(tr("粘贴样式", "Paste styles"), &["CtrlOrCmd+Alt+V"]),
         r(tr("置于底层", "Send to back"), &[if mac { "CtrlOrCmd+Alt+[" } else { "CtrlOrCmd+Shift+[" }]),
@@ -91,6 +96,9 @@ fn editor() -> Vec<Row> {
         r(tr("解除编组", "Ungroup selection"), &["CtrlOrCmd+Shift+G"]),
         r(tr("水平翻转", "Flip horizontal"), &["Shift+H"]),
         r(tr("垂直翻转", "Flip vertical"), &["Shift+V"]),
+        r(tr("显示描边颜色选择器", "Show stroke color picker"), &["S"]),
+        r(tr("显示背景颜色选择器", "Show background color picker"), &["G"]),
+        r(tr("显示字体选择器", "Show font picker"), &["Shift+F"]),
         r(tr("缩小字体大小", "Decrease font size"), &["CtrlOrCmd+Shift+<"]),
         r(tr("放大字体大小", "Increase font size"), &["CtrlOrCmd+Shift+>"]),
     ]

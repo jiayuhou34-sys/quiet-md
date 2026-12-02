@@ -141,7 +141,7 @@ Document integration: `src/editor/board.rs` (block thumbnails, opening/closing t
 
 - The centered top toolbar follows Excalidraw: lock, pan H, selection V/1, rectangle R/2, diamond D/3, ellipse O/4, arrow A/5, line L/6, freehand P/7, text T/8, sticky note N, eraser E/0, image 9, frame F and lasso. The left property panel appears for a selection or active tool. Zoom and undo sit at bottom left and help at bottom right. Context menus and shortcuts follow upstream `shortcuts.ts`. Board shortcuts take priority while open, leaving window shortcuts such as ⌘W and ⌘Q available.
 - `chrome/style.rs` records light/dark colors, shadows, radii, button sizes, spacing and type sizes from upstream `theme.scss`, `variables.module.scss` and `styles.scss`. The UI uses Assistant with browser-equivalent normal line height (`style::lh`). The main menu includes canvas background. The picker includes common and frequently used scene colors, palette shortcuts, shades and hex input. The font list supports search, hover preview and arrows. The context menu includes text binding, copy as text, arrow binding and midpoint snapping. Hints, more tools and clear-canvas confirmation follow upstream. Properties include stroke roughness.
-- The board uses 96 icons in `assets/icons/excalidraw/` from upstream `icons.tsx` (MIT, mostly from tabler-icons). Each SVG credits its source. Nucleo icons are separate.
+- The board uses 100 icons in `assets/icons/excalidraw/` from upstream `icons.tsx` (MIT, mostly from tabler-icons). Each SVG credits its source. Nucleo icons are separate.
 - UI strings use Chinese translation keys and English fallback.
 
 ## Differences from upstream

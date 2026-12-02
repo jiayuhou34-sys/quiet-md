@@ -1637,4 +1637,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("复制相对路径", "Copiar ruta relativa"),
     ("已复制路径", "Ruta copiada"),
     ("已复制相对路径", "Ruta relativa copiada"),
+    ("移除画框", "Quitar marco"),
+    ("上下移动页面", "Mover página hacia arriba/abajo"),
+    ("左右移动页面", "Mover página hacia la izquierda/derecha"),
+    ("压感", "Presión"),
+    ("恒定", "Constante"),
+    ("可变", "Variable"),
+    ("解除多边形", "Abrir polígono"),
+    ("样式已拷贝。", "Estilos copiados."),
 ];
