@@ -47,6 +47,7 @@ pub mod lasso;
 pub mod laser;
 pub mod list_marker;
 pub mod math;
+pub mod mermaid;
 pub mod mutate;
 pub mod new_element;
 pub mod random;

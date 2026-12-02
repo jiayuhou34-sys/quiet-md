@@ -1520,6 +1520,7 @@ dependencies = [
  "js-sys",
  "markup5ever_rcdom",
  "miniz_oxide 0.9.1",
+ "pele-rs",
  "quick-xml 0.37.5",
  "regex",
  "rusqlite",
