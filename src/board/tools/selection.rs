@@ -71,6 +71,8 @@ pub struct SelectGesture {
     pub edited_text: Option<String>,
     /// The list markers the duplicates' texts were numbered on with (`hit.advancedListMarkers`).
     pub advances: Vec<ListMarkerAdvance>,
+    /// When the press was (an embed's center click is a quick one).
+    pub pressed: std::time::Instant,
 }
 
 fn ids(v: &[&Element]) -> Vec<String> { v.iter().map(|e| e.id.clone()).collect() }
@@ -134,7 +136,7 @@ fn gesture(me: &BoardView, p: [f64; 2], mods: Mods) -> SelectGesture {
         origin: p, origin_in_grid: get_grid_point(p[0], p[1], me.grid(mods)), drag_origin: p, with_cmd: mods.ctrl_or_cmd(), hit: None, all_hit: vec![], was_added: false,
         hit_common_bbox: hits_selection_box(me, p), resize: None, ds: DragState::new(&me.scene), dragged: false, box_select: false, rect: None,
         duplicated: false, snap: SnapCache::default(), linear_drag: false, block_dragging: false, arrow_label: false, crop_last: [0., 0.],
-        cycle: None, edited_text: None, advances: vec![],
+        cycle: None, edited_text: None, advances: vec![], pressed: std::time::Instant::now(),
     }
 }
 
@@ -481,6 +483,14 @@ fn duplicate_dragged(me: &mut BoardView, g: &mut SelectGesture, p: [f64; 2]) {
 /// The pointer came up: `onPointerUpFromPointerDownHandler`'s selection
 /// share.
 pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window: &mut Window, cx: &mut Context<BoardView>) {
+    // `handleIframeLikeCenterClick`: a quick click (300 ms) on an embed card's
+    // center, not dragged, opens its link in the browser (upstream loads the
+    // page in place there and selects it); the click goes on as any other
+    if !g.dragged && g.resize.is_none() && g.pressed.elapsed().as_millis() <= 300 && !me.space
+        && embed_center(me, g.origin, mods).is_some_and(|(id, _)| me.element_at(p, false, false).is_some_and(|e| e.id == id))
+        && let Some((_, link)) = embed_center(me, p, mods) {
+        crate::board::links::open(me, &link, window, cx);
+    }
     let m = me.m.clone();
     let hooks = Hooks(&*m);
     let hit = g.hit.clone();
@@ -640,6 +650,16 @@ pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window:
     if g.duplicated { commit_dragged_duplicates(me, &g, window, cx); }
 }
 
+/// `isIframeLikeElementCenter` for a card (`isIframeLikeInteractive`: an
+/// allowed embed): the embed and its link when `p` is in the middle third of
+/// the topmost element there, without modifiers.
+fn embed_center(me: &BoardView, p: [f64; 2], mods: Mods) -> Option<(String, String)> {
+    if mods.shift || mods.alt || mods.cmd || mods.ctrl { return None; }
+    let e = me.element_at(p, false, false)?;
+    let link = super::super::embeddable::link_to_open(e)?;
+    super::super::embeddable::is_iframe_like_element_center(e, p).then(|| (e.id.clone(), link))
+}
+
 /// `commitDraggedDuplicates`, once the drop is committed: the list markers
 /// numbered on again, as a step of their own (undo reverts them first); then
 /// a duplicate edited: a single list item with text after its marker, that
@@ -718,6 +738,8 @@ pub fn double_click(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Wi
         return;
     }
     if me.linear.as_ref().is_some_and(|l| l.is_editing) { return; }
+    // an embed or iframe: no text (upstream activates it)
+    if me.element_at(p, false, false).is_some_and(|e| e.is_iframe_like()) { return; }
     // text: in the container, on the text, or new at the pointer
     let container = if mods.ctrl_or_cmd() { None } else if sel.len() == 1 {
         sel[0].is_text_bindable_container(false).then(|| sel[0].id.clone())
@@ -762,6 +784,8 @@ pub fn hover(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<Board
     }
     // over a link icon: the pointer (`applyElementLinkHoverAffordance`)
     if let Some(c) = crate::board::links::hover(me, p, cx) { return c; }
+    // over an embed card's center: the pointer (`handleIframeLikeElementHover`)
+    if embed_center(me, p, mods).is_some() { return CursorStyle::PointingHand; }
     // `handleCanvasPointerMove`: move over the selection's box or what a drag
     // would move (not with ⌘ / Ctrl, which deep-selects; not a locked element,
     // a bound elbow arrow, the text being edited; the lasso only with a selection)

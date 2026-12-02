@@ -1,4 +1,5 @@
-//! Drawing rectangles, diamonds, ellipses, frames and sticky notes:
+//! Drawing rectangles, diamonds, ellipses, frames, sticky notes and web
+//! embeds (whose editor opens on the new one, for its link):
 //! `createGenericElementOnPointerDown`, `createFrameElementOnPointerDown`,
 //! `maybeDragNewGenericElement` and the new-element half of
 //! `onPointerUpFromPointerDownHandler` (App.tsx @ 3a317b5). A plain click
@@ -11,7 +12,7 @@ use super::super::canvas::{Gesture, Mods};
 use super::super::consts::{DEFAULT_STICKY_NOTE_SIZE, DRAGGING_THRESHOLD, FrameStyle};
 use super::super::drag::{DragNewOpts, drag_new_element};
 use super::super::history::CaptureUpdateAction;
-use super::super::new_element::{ElementOpts, new_element, new_frame_element, new_sticky_note_element};
+use super::super::new_element::{ElementOpts, new_element, new_embeddable_element, new_frame_element, new_sticky_note_element};
 use super::super::snapping::{SnapCache, snap_new_element};
 use super::super::types::{ElementType, Kind, Roundness, roundness};
 use super::super::utils::{get_grid_point, get_normalized_dimensions, is_invisibly_small_element};
@@ -49,9 +50,9 @@ pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<BoardV
             stroke_color: FrameStyle::STROKE_COLOR.into(), stroke_width: FrameStyle::STROKE_WIDTH, roughness: 0., background_color: "transparent".into(),
             opacity: me.app.current_item_opacity, ..ElementOpts::at(gx, gy) }, None),
         _ => {
-            let et = match ty { ToolType::Diamond => ElementType::Diamond, ToolType::Ellipse => ElementType::Ellipse, ToolType::StickyNote => ElementType::StickyNote, _ => ElementType::Rectangle };
+            let et = match ty { ToolType::Diamond => ElementType::Diamond, ToolType::Ellipse => ElementType::Ellipse, ToolType::StickyNote => ElementType::StickyNote, ToolType::Embeddable => ElementType::Embeddable, _ => ElementType::Rectangle };
             let o = ElementOpts { roundness: me.current_roundness(et), frame_id: frame, ..me.current_opts(et, gx, gy) };
-            if et == ElementType::StickyNote { new_sticky_note_element(o, None) } else { new_element(et, o) }
+            match et { ElementType::StickyNote => new_sticky_note_element(o, None), ElementType::Embeddable => new_embeddable_element(o), _ => new_element(et, o) }
         }
     };
     let id = e.id.clone();
@@ -138,6 +139,8 @@ pub fn up(me: &mut BoardView, g: ShapeGesture, p: [f64; 2], mods: Mods, window: 
     }
     super::tool_done(me);
     me.commit(Some(CaptureUpdateAction::Immediately), cx);
+    // `showHyperlinkPopup: "editor"` for a new embed without a link
+    if !locked && e.is_embeddable() && e.link.is_none() { super::super::links::edit(me, window, cx); }
 }
 
 /// `TOOL_DRAG_PREVIEW_OPACITY`.

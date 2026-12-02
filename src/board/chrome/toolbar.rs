@@ -1,12 +1,13 @@
 //! The tool bar, after Excalidraw `Toolbar.tsx`, `Tools.tsx`, `LockButton.tsx`
 //! @ 3a317b5: the tool lock, a separator, hand, selection, the shapes, text,
 //! sticky note and eraser, a separator and the "more tools" dropdown (image,
-//! frame, lasso: the ones we have); no hint line under it. Each tool shows
+//! frame, web embed, draw to shape, lasso: the ones we have); no hint line under it. Each tool shows
 //! its letter, and its title "Rectangle — R or 2", as upstream's. Looks: a
 //! `design::Toolbar` of `Toggle`s (the active tool pressed) with Nucleo's
 //! icons, `ButtonGroupSeparator`s, the dropdown a `Popover` menu hung 4 under
-//! the bar. Differs: no pen mode, laser, embed, draw-to-shape, bucket fill or
-//! "Generate" items. The keyboard: the lock, the tools and "more tools" are
+//! the bar (web embed and draw to shape with upstream's icons: Nucleo has
+//! none that fit). Differs: no pen mode, laser, bucket fill or "Generate"
+//! items. The keyboard: the lock, the tools and "more tools" are
 //! three tab stops; the tools are a `ToggleGroup` whose arrows pick the tool
 //! (upstream's `<input type="radio">`s), the keys staying on the bar; the
 //! dropdown is a keyboard menu. The sticky note drags out onto the canvas
@@ -23,7 +24,7 @@ use crate::settings::tr;
 /// The main row, in upstream order.
 const MAIN: [Tool; 11] = [Tool::Hand, Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::StickyNote, Tool::Eraser];
 /// `ExtraToolsDropdown`'s tools we have.
-const EXTRA: [Tool; 3] = [Tool::Image, Tool::Frame, Tool::Lasso];
+const EXTRA: [Tool; 5] = [Tool::Image, Tool::Frame, Tool::Embeddable, Tool::Autoshape, Tool::Lasso];
 
 /// The tool's icon (Nucleo UI Outline 18; the diamond drawn to match).
 pub(crate) fn tool_icon_name(t: Tool) -> &'static str {
@@ -42,6 +43,8 @@ pub(crate) fn tool_icon_name(t: Tool) -> &'static str {
         Tool::Eraser => "eraser",
         Tool::Frame => "frame",
         Tool::StickyNote => "sticky-note",
+        Tool::Embeddable => "excalidraw/embed",
+        Tool::Autoshape => "excalidraw/draw-shape",
     }
 }
 
@@ -62,6 +65,9 @@ pub(crate) fn tool_label(t: Tool) -> &'static str {
         Tool::Eraser => tr("橡皮", "Eraser"),
         Tool::Frame => tr("画框工具", "Frame tool"),
         Tool::StickyNote => tr("便签", "Sticky note"),
+        Tool::Embeddable => tr("嵌入网页", "Web Embed"),
+        // (`toolBar.autoshape` has no Chinese upstream)
+        Tool::Autoshape => tr("绘制成形状", "Draw to shape"),
     }
 }
 
@@ -103,7 +109,7 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
     if !open { return (trigger, None); }
     let mut menu = dropdown("board-extra-tools-menu").keyboard(close_pop(cx));
     for t in EXTRA {
-        let k = match t { Tool::Image => Some("9".to_string()), Tool::Frame => Some("F".to_string()), _ => None };
+        let k = match t { Tool::Image => Some("9".to_string()), Tool::Frame => Some("F".to_string()), Tool::Autoshape => Some(shortcut("Shift+X")), _ => None };
         menu = menu.child(dropdown_item(("board-extra-tool", t as usize), Some(tool_icon_name(t)), tool_label(t), k, tool == t)
             .on_click(cx.listener(move |me, _, window, cx| { set_pop(None, cx); me.set_tool(t, window, cx) })));
     }

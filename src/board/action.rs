@@ -24,6 +24,10 @@ pub enum Tool {
     Eraser,
     Frame,
     StickyNote,
+    /// `embeddable`: a web embed, dragged out like a rectangle.
+    Embeddable,
+    /// `autoshape` (⇧X): a sketch recognized as a shape (`convert_to_shape`).
+    Autoshape,
 }
 
 impl Tool {
@@ -44,7 +48,7 @@ impl Tool {
             Tool::Hand => ("h", None),
             Tool::Frame => ("f", None),
             Tool::StickyNote => ("n", None),
-            Tool::Lasso => return None,
+            Tool::Lasso | Tool::Embeddable | Tool::Autoshape => return None,
         })
     }
 }
