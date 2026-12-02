@@ -249,6 +249,23 @@ pub fn serialize_as_json(elements: &[Element], app: &ExportedAppState, files: &B
     out
 }
 
+/// `serializeLibraryAsJSON`: a `.excalidrawlib` (v2), `JSON.stringify(data,
+/// null, 2)`; each item as `{id, status, elements, created, name}` (the name
+/// when it has one), its unmodeled keys after.
+pub fn serialize_library_as_json(items: &[super::library::LibraryItem], source: &str) -> String {
+    use super::library::{EXPORT_DATA_TYPE_LIBRARY, LIBRARY_FILE_VERSION};
+    let item = |i: &super::library::LibraryItem| {
+        let mut o: Vec<(String, J)> = vec![("id".into(), s(&i.id)), ("status".into(), s(i.status.as_str())), ("elements".into(), J::Arr(i.elements.iter().map(element).collect())), ("created".into(), J::Int(i.created))];
+        if let Some(n) = &i.name { o.push(("name".into(), s(n))); }
+        o.extend(i.extra.iter().map(|(k, v)| (k.clone(), value(v))));
+        J::Dyn(o)
+    };
+    let data = J::Obj(vec![("type", s(EXPORT_DATA_TYPE_LIBRARY)), ("version", J::Int(LIBRARY_FILE_VERSION as i64)), ("source", s(source)), ("libraryItems", J::Arr(items.iter().map(item).collect()))]);
+    let mut out = String::new();
+    write(&mut out, &data, Some(2), 0);
+    out
+}
+
 /// The scene form inside documents: `{"elements":[…],"files":{…}}`, one
 /// element per line and one file per line.
 pub fn serialize_scene(elements: &[Element], files: &BTreeMap<String, FileData>) -> String {
