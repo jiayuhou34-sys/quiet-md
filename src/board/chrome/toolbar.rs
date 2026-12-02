@@ -2,12 +2,13 @@
 //! @ 3a317b5: the tool lock, a separator, hand, selection, the shapes, text,
 //! sticky note and eraser, a separator and the "more tools" dropdown (image,
 //! frame, web embed, draw to shape, laser, bucket fill, lasso: the ones we have, in upstream's
-//! order); no hint line under it. Each tool shows
+//! order; then under "Generate", Mermaid to Excalidraw); no hint line under it. Each tool shows
 //! its letter, and its title "Rectangle — R or 2", as upstream's. Looks: a
 //! `design::Toolbar` of `Toggle`s (the active tool pressed) with Nucleo's
 //! icons, `ButtonGroupSeparator`s, the dropdown a `Popover` menu hung 4 under
 //! the bar (web embed, draw to shape, laser and bucket fill with upstream's icons:
-//! Nucleo has none that fit). Differs: no pen mode or "Generate" items; no
+//! Nucleo has none that fit; Mermaid with upstream's logo). Differs: no pen mode; under
+//! "Generate" (translated here) no text to diagram or magic frame (no AI); no
 //! collaborators' laser button (`LaserPointerButton`). The keyboard: the lock, the tools and "more tools" are
 //! three tab stops; the tools are a `ToggleGroup` whose arrows pick the tool
 //! (upstream's `<input type="radio">`s), the keys staying on the bar; the
@@ -111,6 +112,7 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
     let selected = EXTRA.contains(&tool);
     let open = pop(cx) == Some(Pop::ExtraTools);
     let trigger = Toggle::new("board-extra-tools").icon(if selected { tool_icon_name(tool) } else { "ellipsis" }).pressed(selected || open)
+        .relative().children(crate::devtools::anchor_probe("board-extra-tools"))
         .when(!open, |d| d.ex_tip(tr("更多工具", "More tools"), None))
         .on_click(cx.listener(|_, _, _, cx| { let open = pop(cx) == Some(Pop::ExtraTools); set_pop(if open { None } else { Some(Pop::ExtraTools) }, cx) }));
     if !open { return (trigger, None); }
@@ -120,6 +122,10 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
         menu = menu.child(dropdown_item(("board-extra-tool", t as usize), Some(tool_icon_name(t)), tool_label(t), k, tool == t)
             .on_click(cx.listener(move |me, _, window, cx| { set_pop(None, cx); me.set_tool(t, window, cx) })));
     }
+    // "Generate": Mermaid to Excalidraw (no text to diagram or magic frame: no AI)
+    menu = menu.child(crate::design::MenuLabel::new(tr("生成", "Generate")))
+        .child(dropdown_item("board-extra-mermaid", Some("excalidraw/mermaid"), tr("Mermaid 至 Excalidraw", "Mermaid to Excalidraw"), None, false)
+            .on_click(cx.listener(|me, _, window, cx| { set_pop(None, cx); super::mermaid::open(me, window, cx) })));
     let menu = menu.on_mouse_down_out(cx.listener(|_, _, _, cx| if pop(cx) == Some(Pop::ExtraTools) { set_pop(None, cx) }));
     let at = div().absolute().top(px(TOOLBAR_H + crate::design::menu::SIDE_OFFSET)).right(px(TOOLBAR_PAD))
         .child(deferred(anchored().anchor(Anchor::TopRight).snap_to_window_with_margin(px(crate::design::menu::EDGE)).child(menu)).with_priority(3));

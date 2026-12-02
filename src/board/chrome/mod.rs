@@ -25,6 +25,7 @@
 //! control closes the open popup, else goes back to the board. The board's
 //! own keys give way meanwhile (`keys::bind_keys`).
 
+pub(crate) mod charts;
 pub(crate) mod color_picker;
 pub mod colors;
 mod context_menu;
@@ -33,6 +34,7 @@ pub(crate) mod convert;
 mod help;
 pub(crate) mod hints;
 mod menu;
+pub(crate) mod mermaid;
 pub(crate) mod palette;
 mod properties;
 pub(crate) mod stats;

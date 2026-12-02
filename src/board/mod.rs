@@ -196,6 +196,11 @@ pub struct BoardView {
     pub(crate) palette_focus: Option<crate::design::DialogFocus>,
     /// The library's tab of the sidebar (`library`), when open.
     pub(crate) library: Option<library::LibraryPanel>,
+    /// The paste-charts dialog (`chrome::charts`) and the Mermaid dialog (`chrome::mermaid`), and their focus.
+    pub(crate) charts: Option<chrome::charts::Charts>,
+    pub(crate) charts_focus: Option<crate::design::DialogFocus>,
+    pub(crate) mermaid: Option<chrome::mermaid::Mermaid>,
+    pub(crate) mermaid_focus: Option<crate::design::DialogFocus>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -239,7 +244,7 @@ impl BoardView {
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
-            wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None, library: None,
+            wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None, library: None, charts: None, charts_focus: None, mermaid: None, mermaid_focus: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -561,6 +566,8 @@ impl Render for BoardView {
         tools::laser::tick(self, window, cx);
         find::follow_scene(self);
         let palette = chrome::palette::render(self, window, cx);
+        let charts = chrome::charts::render(self, window, cx);
+        let mermaid = chrome::mermaid::render(self, window, cx);
         if std::mem::take(&mut self.refocus) && self.text.is_none() && self.frame_name.is_none() { self.focus(window, cx); }
         let canvas_el = canvas::canvas_element(self, cx).into_any_element();
         let editor = text_editor::element(self, window, cx);
@@ -604,6 +611,8 @@ impl Render for BoardView {
             .children(search)
             .children(library)
             .children(palette)
+            .children(charts)
+            .children(mermaid)
             // the hint line follows gestures the cached chrome doesn't redraw for
             .children(chrome::hints::line(self))
             .children(chrome::hints::cursor(self))

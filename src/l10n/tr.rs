@@ -1798,4 +1798,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("在画布上查找文本…", "Tuvalde metin bul..."),
     ("个结果", "sonuç"),
     ("无匹配项…", "Sonuç bulunamadı..."),
+    // board-parity P12: paste as chart, Mermaid
+    ("条形图", "Çubuk grafiği"),
+    ("折线图", "Çizgi grafik"),
+    ("雷达图", "Radar grafik"),
+    ("纯文本", "Düz metin"),
+    ("粘贴图表", "Grafikleri yapıştır"),
+    ("在此处输入 Mermaid 图定义……", "Mermaid diyagram tanımını buraya yazın..."),
+    ("Mermaid 至 Excalidraw", "Mermaid'den Excalidraw'a"),
+    ("流程图会转换成画板元素，其他类型的图以图片插入。", "Akış şemaları pano öğelerine dönüştürülür. Diğer türler resim olarak eklenir."),
+    ("Mermaid 至 Excalidraw...", "Mermaid'den Excalidraw'a..."),
+    ("生成", "Oluştur"),
 ];

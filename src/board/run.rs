@@ -508,6 +508,69 @@ pub fn insert_scene(me: &mut BoardView, els: &[super::types::Element], files: Op
     }
 }
 
+/// The middle of the canvas, in scene coordinates (`position: "center"`).
+pub(crate) fn view_center(me: &BoardView) -> [f64; 2] {
+    let c = me.canvas();
+    me.scene_point(point(px((c.offset_left + c.width / 2.) as f32), px((c.offset_top + c.height / 2.) as f32)))
+}
+
+/// `insertToEditor` (the Mermaid dialog): put in at the view's center, then the view
+/// fit to them if they don't fit (`fit: "scale-down"`, `offsets: { ui: true }`).
+pub(crate) fn insert_scene_fitted(me: &mut BoardView, els: &[super::types::Element], files: &std::collections::BTreeMap<String, super::types::FileData>, cx: &mut Context<BoardView>) {
+    use super::viewport::{Fit, FitOpts, zoom_to_fit_bounds};
+    let at = view_center(me);
+    insert_scene(me, els, Some(files), at, false, cx);
+    let b = { let sel = me.selected_elements(); if sel.is_empty() { return; } super::bounds::get_common_bounds(sel.iter().copied(), &me.scene) };
+    let v = zoom_to_fit_bounds(b, me.viewport(), me.canvas(), FitOpts { fit: Fit::ScaleDown, offsets: Some(FIT_OFFSETS), ..Default::default() });
+    me.set_viewport(v, cx);
+}
+
+/// `parseMermaidToExcalidraw` and `convertToExcalidrawElements`: the
+/// definition's elements, and the picture a type that isn't converted
+/// becomes (Pele's SVG drawn as a PNG: our pictures don't show SVG), its
+/// file as a data URL until it's put in (`store_files`). `quotes`: the
+/// dialog's retry with `"` as `'` (`convertMermaidToExcalidraw`), the first
+/// error kept.
+pub(crate) fn mermaid_scene(me: &BoardView, def: &str, quotes: bool) -> Result<(Vec<super::types::Element>, std::collections::BTreeMap<String, super::types::FileData>), String> {
+    use super::mermaid::{Parsed, parse_mermaid_to_excalidraw};
+    use super::types::{FileData, ImageStatus};
+    let m = me.m.clone();
+    let parsed = match parse_mermaid_to_excalidraw(def, m.clone()) {
+        Err(e) if quotes && def.contains('"') => parse_mermaid_to_excalidraw(&def.replace('"', "'"), m.clone()).map_err(|_| e),
+        r => r,
+    }?;
+    let mut files = std::collections::BTreeMap::new();
+    let els = match parsed {
+        Parsed::Elements(v) => {
+            let hooks = Hooks(&*m);
+            super::transform::convert_to_excalidraw_elements(&v, &super::transform::TransformOpts { regenerate_ids: true, measure: &*m, hooks: &hooks })?
+        }
+        Parsed::Image { svg, width, height } => {
+            use base64::Engine;
+            let png = rasterize(&svg, 2.).ok_or_else(|| "rasterize".to_string())?;
+            let id = super::image::generate_id_from_file(&png);
+            let now = super::mutate::get_updated_timestamp();
+            let url = format!("data:{};base64,{}", super::image::mime::PNG, base64::engine::general_purpose::STANDARD.encode(&png));
+            files.insert(id.clone(), FileData { id: id.clone(), mime_type: super::image::mime::PNG.into(), data_url: Some(url), path: None, created: now, last_retrieved: Some(now), version: None, extra: Default::default() });
+            vec![super::new_element::new_image_element(super::new_element::ElementOpts { width, height, ..Default::default() }, Some(ImageStatus::Saved), Some(id), None, None)]
+        }
+    };
+    Ok((els, files))
+}
+
+/// Data-URL files written into the library as the image tool writes them
+/// (`files` then point to them).
+pub(crate) fn store_files(files: &mut std::collections::BTreeMap<String, super::types::FileData>) {
+    use base64::Engine;
+    for f in files.values_mut() {
+        let Some(b64) = f.data_url.as_deref().and_then(|u| u.split_once(";base64,")).map(|(_, b)| b.to_string()) else { continue };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
+        let Ok(path) = crate::editor::image::store_image_named(&bytes, "png", Some("mermaid")) else { continue };
+        f.path = Some(fdl_core::paths::portable_in(&path, &crate::store::Store::active_dir()).unwrap_or_else(|| path.to_string_lossy().into_owned()));
+        f.data_url = None;
+    }
+}
+
 /// The scene embedded in a pasted PNG or SVG (`loadFromBlob`), if any.
 fn embedded_scene(bytes: &[u8], mime: &str) -> Option<super::restore::SceneData> {
     super::restore::load_from_blob(bytes, mime, "", None, None, &super::restore::RestoreOpts::load()).ok()
@@ -529,11 +592,7 @@ pub fn paste(me: &mut BoardView, plain: bool, window: &mut Window, cx: &mut Cont
     };
     let data = parse_clipboard(text.as_deref(), html.as_deref(), plain);
     let mimes: Vec<&str> = images.iter().map(|i| i.format.mime_type()).collect();
-    let at = me.scene_point(me.pointer);
-    let at = if me.bounds.get().contains(&me.pointer) { at } else {
-        let c = me.canvas();
-        me.scene_point(point(px((c.offset_left + c.width / 2.) as f32), px((c.offset_top + c.height / 2.) as f32)))
-    };
+    let at = if me.bounds.get().contains(&me.pointer) { me.scene_point(me.pointer) } else { view_center(me) };
     let m = me.m.clone();
     let hooks = Hooks(&*m);
     match route_paste(&data, &mimes, plain) {
@@ -558,6 +617,13 @@ pub fn paste(me: &mut BoardView, plain: bool, window: &mut Window, cx: &mut Cont
             if imgs.is_empty() && !ix.is_empty() { return toast(Tone::Error, tr("无法插入图像。请稍后再试……", "Couldn't insert image. Try again later..."), cx); }
             super::tools::image::insert_images(me, imgs, at, window, cx);
         }
+        // the charts dialog (`openDialog: charts`)
+        PasteContent::Spreadsheet { data, raw } => super::chrome::charts::open(me, data, raw, cx),
+        // "Successful Mermaid": its elements at the pointer, else the text as text
+        PasteContent::Mermaid(t) => match mermaid_scene(me, &t, false) {
+            Ok((els, mut files)) => { store_files(&mut files); insert_scene(me, &els, Some(&files), at, false, cx) }
+            Err(_) => if !paste_embeds(me, &t, plain, at, cx) { paste_text(me, &t, plain, at, cx) },
+        },
         PasteContent::Text(t) => if !paste_embeds(me, &t, plain, at, cx) { paste_text(me, &t, plain, at, cx) },
         PasteContent::MixedContent(items) => {
             let t: Vec<String> = items.into_iter().filter_map(|i| if let super::clipboard::MixedItem::Text(t) = i { Some(t) } else { None }).collect();

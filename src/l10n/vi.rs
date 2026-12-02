@@ -1799,4 +1799,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("在画布上查找文本…", "Tìm văn bản trên vùng vẽ"),
     ("个结果", "kết quả"),
     ("无匹配项…", "Không có kết quả phù hợp..."),
+    // board-parity P12: paste as chart, Mermaid
+    ("条形图", "Biểu đồ cột"),
+    ("折线图", "Biểu đồ đường"),
+    ("雷达图", "Biểu đồ radar"),
+    ("纯文本", "Văn bản thuần"),
+    ("粘贴图表", "Dán biểu đồ"),
+    ("在此处输入 Mermaid 图定义……", "Viết định nghĩa sơ đồ Mermaid tại đây..."),
+    ("Mermaid 至 Excalidraw", "Mermaid sang Excalidraw"),
+    ("流程图会转换成画板元素，其他类型的图以图片插入。", "Lưu đồ được chuyển thành các phần tử của bảng vẽ. Các loại khác được chèn dưới dạng hình ảnh."),
+    ("Mermaid 至 Excalidraw...", "Mermaid sang Excalidraw..."),
+    ("生成", "Tạo"),
 ];

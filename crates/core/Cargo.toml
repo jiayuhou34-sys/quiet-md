@@ -27,6 +27,10 @@ html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 sha1_smol = "1.0"
+# Mermaid flowcharts as board elements (`board::mermaid`): the vendored renderer the app draws
+# Mermaid blocks with (vendor/pele-rs/README.md); the types the app draws, as the ones not
+# converted are inserted as their picture.
+pele-rs = { path = "../../vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
 # The 数据表 file (`table::sqlite`); bundled, so the three platforms carry the same SQLite.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

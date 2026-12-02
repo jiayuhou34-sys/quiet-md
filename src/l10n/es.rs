@@ -1787,4 +1787,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("在画布上查找文本…", "Encontrar texto en lienzo..."),
     ("个结果", "resultados"),
     ("无匹配项…", "No hay coincidencias..."),
+    // board-parity P12: paste as chart, Mermaid
+    ("条形图", "Gráfico de barras"),
+    ("折线图", "Gráfico de líneas"),
+    ("雷达图", "Gráfico de radar"),
+    ("纯文本", "Texto plano"),
+    ("粘贴图表", "Pegar gráficos"),
+    ("在此处输入 Mermaid 图定义……", "Escribe aquí la definición del diagrama Mermaid..."),
+    ("Mermaid 至 Excalidraw", "Mermaid a Excalidraw"),
+    ("流程图会转换成画板元素，其他类型的图以图片插入。", "Los diagramas de flujo se convierten en elementos de la pizarra. Los demás tipos se insertan como imagen."),
+    ("Mermaid 至 Excalidraw...", "Mermaid a Excalidraw..."),
+    ("生成", "Generar"),
 ];
