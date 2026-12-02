@@ -208,8 +208,11 @@ impl RenderOnce for Swatch {
         let (fill, size, picked, focus) = (self.fill, self.size, self.picked, self.focus);
         let r = geo().menu_row_r;
         under(self.base, |d| {
-            let d = d.flex_none().relative().size(px(size)).rounded(px(r)).bg(fill).cursor_pointer()
+            // the edge drawn over the fill, not as the box's border: the focus ring is placed from the
+            // box's padding edge, and a border under it would hide two thirds of it
+            let edge = div().absolute().inset_0().rounded(px(r))
                 .when(picked, |d| d.border_2().border_color(color::ring())).when(!picked, |d| d.border_1().border_color(color::border()));
+            let d = d.flex_none().relative().size(px(size)).rounded(px(r)).bg(fill).cursor_pointer().child(edge);
             match focus {
                 Some((h, stop)) => super::focus::control_with(d, h.tab_stop(stop), r, false, false, window),
                 None => super::focus::control(d, r, false, false, window, cx),
