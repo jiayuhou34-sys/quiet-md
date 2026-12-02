@@ -22,6 +22,7 @@ pub mod fonts;
 pub mod font_hint;
 pub mod frame_name;
 pub mod keys;
+pub mod links;
 pub mod overlay;
 pub mod render;
 pub mod run;
@@ -64,6 +65,9 @@ pub enum BoardEvent {
     /// A note for the user (the window's toast; upstream's `appState.toast`, and
     /// `errorMessage` as an error).
     Toast(crate::design::ToastTone, String),
+    /// A link of the board that leads out of it (`links::open`): a `quietmd://` link
+    /// (another board, document or folder) or a relative one, for the window to follow.
+    OpenLink(String),
 }
 
 /// Room the chrome takes from the canvas edges when fitting (screen px):
@@ -169,6 +173,8 @@ pub struct BoardView {
     /// The hint beside the pointer, and when one last showed (`chrome::hints`).
     pub(crate) cursor_hint: Option<chrome::hints::CursorHintShown>,
     pub(crate) cursor_hint_at: Option<web_time::Instant>,
+    /// Element links: the popup, the hovered icon, the link-to-element dialog (`links`).
+    pub(crate) links: links::Links,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -210,7 +216,7 @@ impl BoardView {
             m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle().tab_stop(true), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
-            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
+            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None, links: Default::default(),
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -455,6 +461,7 @@ impl BoardView {
             self.saved = v;
             cx.emit(BoardEvent::Changed);
         }
+        links::follow_selection(self, cx);
         cx.notify();
     }
 
@@ -493,6 +500,24 @@ impl BoardView {
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) { let v = viewport::zoom_out(self.viewport(), self.canvas(), None, None); self.set_viewport(v, cx); }
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) { let v = viewport::reset_zoom(self.viewport(), self.canvas(), None, None); self.set_viewport(v, cx); }
 
+    /// Where the board is in the library, for its element links (the editor tells).
+    pub fn set_link_place(&mut self, place: links::PlaceFn) { self.links.place = Some(place); }
+
+    /// A link to element (or group) `id` followed into this board: it is shown
+    /// and selected, once the canvas has its size.
+    pub fn go_to_element(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.fitted { links::go_to(self, id, cx); } else { self.links.pending = Some(id.to_string()); }
+    }
+
+    /// The first view: the element a link asked for, else everything fit.
+    pub(crate) fn first_view(&mut self, cx: &mut Context<Self>) {
+        self.fitted = true;
+        match self.links.pending.take() {
+            Some(id) if links::go_to(self, &id, cx) => {}
+            _ => self.zoom_to_fit(cx),
+        }
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_pending(window, cx);
         cx.emit(BoardEvent::Close);
@@ -508,6 +533,9 @@ impl Render for BoardView {
         let labels = frame_name::labels(self, window);
         let frame_name = frame_name::element(self, cx);
         let unlock = chrome::unlock::render(self, cx);
+        let link_popup = links::popup(self, window, cx);
+        let link_tip = links::hotspot(self);
+        let link_dialog = links::dialog(self, window, cx);
         let me = cx.entity();
         let chrome = self.chrome.get_or_insert_with(|| cx.new(|cx| chrome::ChromeView::new(&me, cx))).clone();
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
@@ -529,6 +557,9 @@ impl Render for BoardView {
             .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(labels).children(frame_name).children(unlock))
             .children(editor)
             .child(AnyView::from(chrome).cached(StyleRefinement::default().absolute().top_0().left_0().size_full()))
+            // the link popup over the chrome (upstream's `--zIndex-hyperlinkContainer` is over the UI layer)
+            .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(link_tip).children(link_popup))
+            .children(link_dialog)
             // the hint line follows gestures the cached chrome doesn't redraw for
             .children(chrome::hints::line(self))
             .children(chrome::hints::cursor(self))

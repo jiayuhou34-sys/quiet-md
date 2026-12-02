@@ -192,6 +192,8 @@ pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Window, cx
             }
         }
     }
+    // a press on a link icon: no selection; the release opens the link
+    if crate::board::links::press(me, p) { return; }
     let all = me.elements_at(p, false, true);
     let unlocked: Vec<String> = all.iter().filter(|e| !e.locked).map(|e| e.id.clone()).collect();
     let maybe_locked = me.pick_from(p, &all).cloned();
@@ -758,6 +760,8 @@ pub fn hover(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<Board
         let e = el.and_then(|id| me.scene.get_element(&id).cloned());
         return css_cursor(&get_cursor_for_resizing_element(e.as_ref(), Some(h)));
     }
+    // over a link icon: the pointer (`applyElementLinkHoverAffordance`)
+    if let Some(c) = crate::board::links::hover(me, p, cx) { return c; }
     // `handleCanvasPointerMove`: move over the selection's box or what a drag
     // would move (not with ⌘ / Ctrl, which deep-selects; not a locked element,
     // a bound elbow arrow, the text being edited; the lasso only with a selection)

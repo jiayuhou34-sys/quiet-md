@@ -145,4 +145,11 @@ pub enum BoardAction {
     InsertImage,
     ToggleLinearEditor,
     ShowHelp,
+    // links
+    /// `actionLink` (⌘K): the link popup's editor for the one selected element.
+    Link,
+    /// `actionCopyElementLink`: the selection's link on the clipboard.
+    CopyElementLink,
+    /// `actionLinkToElement`: the dialog picking an element to link the selected one to.
+    LinkToElement,
 }

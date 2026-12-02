@@ -80,7 +80,7 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
         // the first paint
         move |b, _, cx| {
             bounds.set(b);
-            if let Some(e) = fit.upgrade() { e.update(cx, |v, cx| if !v.fitted { v.fitted = true; v.zoom_to_fit(cx) }); }
+            if let Some(e) = fit.upgrade() { e.update(cx, |v, cx| if !v.fitted { v.first_view(cx) }); }
         },
         move |b, _, window, cx| {
             let Some(e) = entity.upgrade() else { return };
@@ -111,13 +111,15 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
                 None => painter.borrow_mut().paint_scene(&scene, &files, bg, &faded, view, b, window, cx),
             }
             let shown = painter.borrow().shown;
-            e.update(cx, |v, cx| {
+            let icons = e.update(cx, |v, cx| {
                 v.scene = scene;
                 v.files = files;
                 // `scrolledOutside`: elements, none on screen (not while a text is edited)
                 let outside = shown == 0 && v.scene.non_deleted_len() > 0 && v.text.is_none();
                 if outside != v.scrolled_outside { v.scrolled_outside = outside; cx.notify(); }
+                super::links::icons(v, &faded)
             });
+            if !icons.is_empty() { window.with_content_mask(Some(ContentMask { bounds: b }), |window| super::links::paint_icons(&icons, bg, window, cx)); }
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| overlay.paint(window));
         },
     )
@@ -398,6 +400,7 @@ fn end_quiet(cx: &mut Context<BoardView>) {
 
 fn up(me: &mut BoardView, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.pointer = ev.position;
+    if ev.button == MouseButton::Left && me.gesture.is_none() && super::links::release(me, ev.position, window, cx) { return; }
     // only the button the gesture went with ends it
     let ends = match &me.gesture { Some(Gesture::Pan { button, .. }) => *button == ev.button, Some(_) => ev.button == MouseButton::Left, None => true };
     if !ends { return; }
@@ -441,6 +444,8 @@ pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window,
     let p = me.scene_point(pos);
     let ty = me.app.active_tool.ty;
     if ty != ToolType::Text && me.text_tool_hover.take().is_some() { cx.notify(); }
+    // link icons answer the selection tools only
+    if !matches!(ty, ToolType::Selection | ToolType::Lasso) && me.links.hover.take().is_some() { cx.notify(); }
     // over the selected fixed-width text's handle: a pointer
     if matches!(ty, ToolType::Selection | ToolType::Lasso | ToolType::Text | ToolType::Eraser) && me.gesture.is_none() && tools::text::hits_auto_resize_handle(me, p) {
         if me.text_tool_hover.take().is_some() { cx.notify(); }

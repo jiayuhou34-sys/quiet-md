@@ -1691,4 +1691,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("图，化繁为简。", "Diagramas. Hechos. Simples."),
     ("选择工具并开始绘图！", "¡Elige una herramienta y empieza a dibujar!"),
     ("文件过大。最大允许的大小为 4MB。", "Archivo demasiado grande. El tamaño máximo permitido es 4MB."),
+    // the board's element links (board-parity P6; Excalidraw's locales where it has them)
+    ("添加链接", "Añadir enlace"),
+    ("编辑嵌入链接", "Editar enlace integrable"),
+    ("复制此对象的链接", "Copiar enlace al objeto"),
+    ("链接与嵌入", "Enlazar e incrustar"),
+    ("在画布上找不到链接的对象。", "El objeto vinculado no se encontró en el lienzo."),
+    ("在此处输入或粘贴您的链接", "Escribe o pega tu enlace aquí"),
+    ("未设定链接", "No se ha establecido un enlace"),
+    ("链接到对象", "Enlace al objeto"),
+    ("前往目标元素", "Ir al elemento objetivo"),
+    ("点击画布上的形状或粘贴链接。", "Haga clic en una forma en lienzo o pegue un enlace."),
+    ("这个画板不在文档库里，无法生成链接", "Esta pizarra no está en la biblioteca, así que no tiene enlace"),
+    ("已打开文档，但找不到链接的对象：它可能已被删除", "Se abrió el documento, pero no se encontró el objeto enlazado: puede que se haya eliminado"),
 ];

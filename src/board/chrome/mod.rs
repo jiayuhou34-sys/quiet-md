@@ -32,7 +32,7 @@ pub(crate) mod hints;
 mod menu;
 mod properties;
 pub mod style;
-mod tip;
+pub(crate) mod tip;
 mod toolbar;
 pub(crate) mod unlock;
 mod welcome;

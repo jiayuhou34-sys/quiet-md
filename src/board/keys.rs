@@ -23,7 +23,7 @@ actions!(board, [
     ZoomToFit, ZoomToSelection, ZoomToFitSelection, CopyAsPng, DistributeH, DistributeV, PageUp, PageDown, PageLeft, PageRight, Help, AlignTop, AlignBottom, AlignLeft, AlignRight, FontBigger, FontSmaller, SubmitText,
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
-    TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom,
+    TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom, Link,
 ]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -84,6 +84,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-pagedown", PageRight, c),
         KeyBinding::new("shift-?", Help, c),
         KeyBinding::new("?", Help, c),
+        KeyBinding::new("cmd-k", Link, c),
         KeyBinding::new("cmd-shift-up", AlignTop, c),
         KeyBinding::new("cmd-shift-down", AlignBottom, c),
         KeyBinding::new("cmd-shift-left", AlignLeft, c),
@@ -197,6 +198,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &PageLeft, _, cx| page(me, false, true, cx)))
         .on_action(cx.listener(|me, _: &PageRight, _, cx| page(me, true, true, cx)))
         .on_action(cx.listener(|me, _: &Help, w, cx| run(BoardAction::ShowHelp)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &Link, w, cx| run(BoardAction::Link)(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignTop, w, cx| run(BoardAction::Align(Axis::Y, Position::Start))(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignBottom, w, cx| run(BoardAction::Align(Axis::Y, Position::End))(me, w, cx)))
         .on_action(cx.listener(|me, _: &AlignLeft, w, cx| run(BoardAction::Align(Axis::X, Position::Start))(me, w, cx)))
@@ -273,6 +275,8 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
 /// selection, then the tool; with nothing left, close the board.
 fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
     if super::tools::flowchart::cancel(me, cx) { return; }
+    // the element link dialog's Esc (a window key upstream): cancelled
+    if me.links.dialog.is_some() { return super::links::close_dialog(me, window, cx); }
     if super::tools::crop::finish(me, cx) { return; }
     if me.menu.is_some() { me.menu = None; cx.notify(); return; }
     if super::chrome::pop(cx).is_some() { super::chrome::set_pop(None, cx); return; }
@@ -305,6 +309,7 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
 /// Enter: edit the selected text or label,
 /// open the line editor (⌘ for arrows), rename a frame.
 fn enter(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
+    if me.links.dialog.is_some() { return super::links::confirm(me, window, cx); }
     if me.multi.is_some() { super::tools::linear::finalize(me, cx); return; }
     if super::tools::crop::finish(me, cx) { return; }
     let sel: Vec<_> = me.selected_elements().into_iter().cloned().collect();

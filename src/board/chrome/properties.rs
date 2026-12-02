@@ -83,6 +83,8 @@ struct Show {
     distribute: bool,
     crop_editor: bool,
     line_editor: bool,
+    /// `link`: one element, or a container with its label.
+    link: bool,
 }
 
 fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets: &[&Element]) -> Show {
@@ -118,6 +120,7 @@ fn show(me: &BoardView, tool: Tool, a: &AppState, elements: &[Element], targets:
         distribute: targets.len() > 2,
         crop_editor: a.cropping_element_id.is_none() && single && targets[0].is_image(),
         line_editor: !me.linear.as_ref().is_some_and(|l| l.is_editing) && single && targets[0].is_linear() && !targets[0].is_elbow_arrow(),
+        link: single || single_container,
     }
 }
 
@@ -752,6 +755,13 @@ pub(crate) fn render(me: &BoardView, window: &mut Window, cx: &mut Context<Board
             act("board-act-delete", design::icon("bin", 16., fg), tr("删除", "Delete"), None, BoardAction::Delete, cx)];
         if can_group { v.push(act("board-act-group", picture("group", 16., fg), tr("编组", "Group selection"), Some(&shortcut("CtrlOrCmd+G")), BoardAction::Group, cx)); }
         if can_ungroup(a) { v.push(act("board-act-ungroup", picture("ungroup", 16., fg), tr("解除编组", "Ungroup selection"), Some(&shortcut("CtrlOrCmd+Shift+G")), BoardAction::Ungroup, cx)); }
+        if s.link {
+            // `actionLink`'s toggle: on while the element has a link
+            let sel = me.selected_elements();
+            let on = sel.len() == 1 && sel[0].link.as_deref().is_some_and(|l| !l.is_empty());
+            let tip = if sel.first().is_some_and(|e| e.is_embeddable()) { tr("链接与嵌入", "Link & embed") } else { tr("链接", "Link") };
+            v.push(act("board-act-link", design::icon("link", 16., fg), tip, Some(&shortcut("CtrlOrCmd+K")), BoardAction::Link, cx).selected(on).relative().children(crate::devtools::anchor_probe("board-act-link")));
+        }
         if s.crop_editor { v.push(act("board-act-crop", picture("crop", 16., fg), tr("裁剪图片", "Crop image"), None, BoardAction::ToggleCrop, cx)); }
         if s.line_editor { v.push(act("board-act-line", picture("line-editor", 16., fg), if editing_arrow { tr("编辑箭头", "Edit arrow") } else { tr("编辑线条", "Edit line") }, None, BoardAction::ToggleLinearEditor, cx)); }
         body = body.child(fieldset(tr("操作", "Actions")).child(options(v)));

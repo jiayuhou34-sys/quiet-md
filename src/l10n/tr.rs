@@ -1702,4 +1702,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("图，化繁为简。", "Diyagramlar. Basitleştirildi."),
     ("选择工具并开始绘图！", "Bir araç seçin ve çizime başlayın!"),
     ("文件过大。最大允许的大小为 4MB。", "Dosya çok büyük. İzin verilen maksimum boyut 4MB."),
+    // the board's element links (board-parity P6; Excalidraw's locales where it has them)
+    ("添加链接", "Bağlantı ekle"),
+    ("编辑嵌入链接", "Gömülebilir bağlantıyı düzenle"),
+    ("复制此对象的链接", "Bağlantıyı nesneye kopyala"),
+    ("链接与嵌入", "Bağlantıla ve göm"),
+    ("在画布上找不到链接的对象。", "Bağlantılanan nesne tuvalde bulunamadı."),
+    ("在此处输入或粘贴您的链接", "Bağlantınızı buraya yazın veya yapıştırın"),
+    ("未设定链接", "Herhangi bir bağlantı oluşturulmadı"),
+    ("链接到对象", "Nesneye bağlantıla"),
+    ("前往目标元素", "Hedef öğeye git"),
+    ("点击画布上的形状或粘贴链接。", "Tuvaldeki bir nesneye tıklayın veya bir bağlantıyı yapıştırın."),
+    ("这个画板不在文档库里，无法生成链接", "Bu pano kitaplıkta değil, bu yüzden bağlantısı yok"),
+    ("已打开文档，但找不到链接的对象：它可能已被删除", "Belge açıldı ancak bağlantılı nesne bulunamadı: silinmiş olabilir"),
 ];
