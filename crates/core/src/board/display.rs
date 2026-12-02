@@ -16,8 +16,9 @@
 //! upstream's `applyDarkModeFilter`), and `Paint::CanvasBackground` stands
 //! for the canvas color the `*_outline` arrowheads are filled with.
 //!
-//! Left out: embeddable contents and their placeholder label, link icons,
-//! selection rendering (overlay). The sticky note edge is a 0.5px stroke
+//! Left out: embeddable contents and their placeholder label, link icons
+//! (the board view draws them over the scene; exports have none, as
+//! upstream's), selection rendering (overlay). The sticky note edge is a 0.5px stroke
 //! inside the paper's outline rather than a 1px one clipped to it. Upstream
 //! divides frame outlines' width and radius by the zoom on the interactive
 //! canvas; here they are in scene units, as exported. Frame names are in
