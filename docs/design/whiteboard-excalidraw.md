@@ -162,6 +162,9 @@ File headers explain the individual decisions.
 
 ## Work outstanding in the original design
 
+The full feature-by-feature comparison with upstream, and the plan to close it, is [board-parity.md](board-parity.md) (2026-12-03).
+
+
 - Upstream library panel, collaboration, element links and dialogs, web embeds (`embeddable`), bucket fill, freehand-to-shape (`convertToShape`), laser pointer, Mermaid/text-to-chart, command palette, search, minimap, statistics and export dialog.
 - Paste board clipboard JSON into document text as a Board block.
 - The original list included Windows/Linux vello texture paths and clipping rotated text in GPUI. The [renderer report](../../tools/perf/board-results.md) records subsequent cross-platform backend work.
