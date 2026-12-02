@@ -1668,4 +1668,5 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("已将画布作为 PNG 复制到剪贴板（浅色模式）", "Tuval panoya PNG olarak kopyalandı (açık mod)"),
     ("无法插入图像。请稍后再试……", "Görsel eklenemedi. Daha sonra tekrar deneyin…"),
     ("使用 {} 粘贴为单个元素，或粘贴到现有的文本编辑器里", "Tek bir öğe olarak yapıştırmak için {} kullanın veya mevcut bir metin düzenleyiciye yapıştırın"),
+    ("文件过大。最大允许的大小为 4MB。", "Dosya çok büyük. İzin verilen maksimum boyut 4MB."),
 ];

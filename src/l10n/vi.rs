@@ -1669,4 +1669,5 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("已将画布作为 PNG 复制到剪贴板（浅色模式）", "Đã sao chép canvas vào bảng nhớ tạm dưới dạng PNG (chế độ sáng)"),
     ("无法插入图像。请稍后再试……", "Không thể chèn hình ảnh. Vui lòng thử lại sau…"),
     ("使用 {} 粘贴为单个元素，或粘贴到现有的文本编辑器里", "Dùng {} để dán thành một phần tử, hoặc dán vào trình soạn thảo văn bản có sẵn"),
+    ("文件过大。最大允许的大小为 4MB。", "Tệp tin quá lớn. Dung lượng tối đa cho phép là 4MB."),
 ];

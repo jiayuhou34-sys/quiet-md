@@ -1657,4 +1657,5 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("已将画布作为 PNG 复制到剪贴板（浅色模式）", "Lienzo copiado al portapapeles como PNG (modo claro)"),
     ("无法插入图像。请稍后再试……", "No se pudo insertar la imagen. Inténtalo más tarde…"),
     ("使用 {} 粘贴为单个元素，或粘贴到现有的文本编辑器里", "Usa {} para pegar como un solo elemento, o pega en un editor de texto existente"),
+    ("文件过大。最大允许的大小为 4MB。", "Archivo demasiado grande. El tamaño máximo permitido es 4MB."),
 ];
