@@ -9,7 +9,8 @@
 //! "Generate" items. The keyboard: the lock, the tools and "more tools" are
 //! three tab stops; the tools are a `ToggleGroup` whose arrows pick the tool
 //! (upstream's `<input type="radio">`s), the keys staying on the bar; the
-//! dropdown is a keyboard menu.
+//! dropdown is a keyboard menu. The sticky note drags out onto the canvas
+//! (`App.toolDrag.ts`, `tools::shape::ToolDrag`).
 
 use super::*;
 use super::menu::{dropdown, dropdown_item};
@@ -80,11 +81,14 @@ pub(crate) fn tool_shortcut(t: Tool) -> Option<String> {
 fn tool_button(me: &BoardView, t: Tool, cx: &mut Context<BoardView>) -> Toggle {
     let on = me.tool() == t;
     Toggle::new(SharedString::from(format!("board-tool-{t:?}"))).icon(tool_icon_name(t)).pressed(on).relative()
+        .children(crate::devtools::anchor_probe(format!("board-tool-{t:?}")))
         // the hand hides its key (`hideKeyBinding`)
         .when_some(tool_letter(t).filter(|_| t != Tool::Hand), |d, k| d.child(keybinding(k)))
         .ex_tip(tool_label(t), tool_shortcut(t).as_deref())
         // a click gives the keys to the board; ↩ or space on the tool keeps them on the bar
         .on_click(cx.listener(move |me, ev: &ClickEvent, window, cx| if matches!(ev, ClickEvent::Keyboard(_)) { me.pick_tool(t, window, cx) } else { me.set_tool(t, window, cx) }))
+        // the sticky note can be dragged out onto the canvas (`App.toolDrag.ts`); a click still picks it
+        .when(t == Tool::StickyNote, |d| d.on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, window, cx| crate::board::tools::shape::arm_tool_drag(me, ev.position, window, cx))))
 }
 
 /// `ExtraToolsDropdown`: the trigger shows the chosen extra tool, else the dots;

@@ -1702,4 +1702,5 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("显示提示", "Hiện gợi ý"),
     ("图，化繁为简。", "Sơ đồ. Thật đơn giản."),
     ("选择工具并开始绘图！", "Chọn một công cụ và bắt đầu vẽ!"),
+    ("文件过大。最大允许的大小为 4MB。", "Tệp tin quá lớn. Dung lượng tối đa cho phép là 4MB."),
 ];

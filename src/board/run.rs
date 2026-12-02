@@ -531,4 +531,6 @@ pub fn font_step(me: &mut BoardView, bigger: bool, window: &mut Window, cx: &mut
     let els = me.scene.elements_including_deleted().to_vec();
     let r = if bigger { action_increase_font_size(&els, &me.app, &*m, &hooks) } else { action_decrease_font_size(&els, &me.app, &*m, &hooks) };
     me.apply(r, cx);
+    // (⌘⇧> / ⌘⇧< in the text editor: the edited text's size)
+    if let Some(t) = &mut me.text { t.restyle = true; }
 }

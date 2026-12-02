@@ -55,6 +55,7 @@ pub mod sticky;
 pub mod text;
 pub mod text_edit;
 pub mod text_measure;
+pub mod text_tool;
 pub mod text_wrapping;
 pub mod transform;
 pub mod types;

@@ -4,7 +4,10 @@
 //! `handleBoxSelectionOnPointerMove`, `handleSelectionDragOnPointerUp`,
 //! `handleSelectionOnPointerUp`), `App.selection.ts` (select / add / remove
 //! / clear), the selection branches of `App.tsx`'s pointer handlers, the
-//! alt-drag of `App.duplicate.ts` and `handleCanvasDoubleClick` @ 3a317b5.
+//! alt-drag of `App.duplicate.ts` (list markers numbered on, the duplicate's
+//! text edited on drop, a press handed over by the text editor) and
+//! `handleCanvasDoubleClick` @ 3a317b5. An alt-click cycles the selection to
+//! the element below (`getSelectionCycleTarget`, core `text_tool`).
 
 use super::super::BoardView;
 use super::super::app_state::ToolType;
@@ -15,6 +18,7 @@ use super::super::groups::{get_selected_group_id_for_element, get_selected_group
 use super::super::handles::{HandleType, PointerType, get_cursor_for_resizing_element, get_element_with_transform_handle_type, get_transform_handle_type_from_coords};
 use super::super::history::CaptureUpdateAction;
 use super::super::lasso::LassoTrail;
+use super::super::list_marker::{ListMarkerAdvance, advance_duplicated_list_markers, apply_list_marker_advances};
 use super::super::linear::{self, DragOutcome, FinalizePointer, LinearCtx, LinearElementEditor};
 use super::super::resize::{TransformOpts, get_resize_offset_xy, transform_elements};
 use super::super::selection::{SelectedOpts, get_elements_within_selection, get_selected_elements, get_selection_state_adding_elements, get_selection_state_for_elements, get_selection_state_removing_elements};
@@ -60,6 +64,13 @@ pub struct SelectGesture {
     pub arrow_label: bool,
     /// The crop editor's drag offset at the previous move (`drag.lastOffset`).
     pub crop_last: [f64; 2],
+    /// What an alt-click selects on release (`hit.cycleTarget`).
+    pub cycle: Option<String>,
+    /// The text whose editing an alt-press ended (`hit.editedTextId`): its
+    /// duplicate is edited on drop.
+    pub edited_text: Option<String>,
+    /// The list markers the duplicates' texts were numbered on with (`hit.advancedListMarkers`).
+    pub advances: Vec<ListMarkerAdvance>,
 }
 
 fn ids(v: &[&Element]) -> Vec<String> { v.iter().map(|e| e.id.clone()).collect() }
@@ -118,16 +129,29 @@ fn handle_at(me: &BoardView, p: [f64; 2]) -> Option<(Option<String>, HandleType)
     }
 }
 
+fn gesture(me: &BoardView, p: [f64; 2], mods: Mods) -> SelectGesture {
+    SelectGesture {
+        origin: p, origin_in_grid: get_grid_point(p[0], p[1], me.grid(mods)), drag_origin: p, with_cmd: mods.ctrl_or_cmd(), hit: None, all_hit: vec![], was_added: false,
+        hit_common_bbox: hits_selection_box(me, p), resize: None, ds: DragState::new(&me.scene), dragged: false, box_select: false, rect: None,
+        duplicated: false, snap: SnapCache::default(), linear_drag: false, block_dragging: false, arrow_label: false, crop_last: [0., 0.],
+        cycle: None, edited_text: None, advances: vec![],
+    }
+}
+
+/// `getSelectionCycleTarget`: on an alt-click (not with ⌘ / Ctrl or Shift),
+/// the unit below the one selected among `hits` (bottom to top), wrapping
+/// around; not while the line or crop editor is open.
+fn cycle_target(me: &BoardView, mods: Mods, hits: &[&Element]) -> Option<String> {
+    if !mods.alt || mods.ctrl_or_cmd() || mods.shift || me.linear.as_ref().is_some_and(|l| l.is_editing) || me.app.cropping_element_id.is_some() { return None; }
+    let sel = me.selected_elements();
+    super::super::text_tool::get_selection_cycle_target(hits, &sel, me.app.editing_group_id.as_deref()).map(|e| e.id.clone())
+}
+
 /// `handleSelectionOnPointerDown` and what follows it for the selection and
 /// lasso tools.
 pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Window, cx: &mut Context<BoardView>) {
     let _ = window;
-    let grid = me.grid(mods);
-    let mut g = SelectGesture {
-        origin: p, origin_in_grid: get_grid_point(p[0], p[1], grid), drag_origin: p, with_cmd: mods.ctrl_or_cmd(), hit: None, all_hit: vec![], was_added: false,
-        hit_common_bbox: hits_selection_box(me, p), resize: None, ds: DragState::new(&me.scene), dragged: false, box_select: false, rect: None,
-        duplicated: false, snap: SnapCache::default(), linear_drag: false, block_dragging: false, arrow_label: false, crop_last: [0., 0.],
-    };
+    let mut g = gesture(me, p, mods);
     me.app.previous_selected_element_ids = me.app.selected_element_ids.clone();
     let lasso = me.app.active_tool.ty == ToolType::Lasso;
     if let Some((_, handle)) = handle_at(me, p) {
@@ -136,6 +160,8 @@ pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Window, cx
         let b = get_common_bounds(sel.iter().copied(), &me.scene);
         g.resize = Some(Resize { handle, offset, center: [(b[0] + b[2]) / 2., (b[1] + b[3]) / 2.], started: false });
         me.hover_cursor = css_cursor(&get_cursor_for_resizing_element(if sel.len() == 1 { Some(sel[0]) } else { None }, Some(handle)));
+        // an alt-click on a resize handle cycles too (an alt-resize starts past the drag threshold)
+        if handle != HandleType::Rotation { g.cycle = cycle_target(me, mods, &me.elements_at(p, false, false)); }
         me.gesture = Some(Gesture::Select(Box::new(g)));
         return;
     }
@@ -177,6 +203,15 @@ pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Window, cx
     }
     g.all_hit = unlocked;
     if me.app.cropping_element_id.is_some() && g.hit != me.app.cropping_element_id { super::crop::finish(me, cx); }
+    // the selection cycles on release, or, on an alt-drag, is what's duplicated
+    let hits: Vec<&Element> = g.all_hit.iter().filter_map(|id| me.scene.get_element(id)).collect();
+    g.cycle = cycle_target(me, mods, &hits);
+    if g.cycle.is_some() {
+        g.ds = DragState::new(&me.scene);
+        me.gesture = Some(Gesture::Select(Box::new(g)));
+        cx.notify();
+        return;
+    }
     if lasso {
         let hit_selected = g.hit.as_ref().is_some_and(|h| me.app.selected_element_ids.contains(h));
         let force = mods.alt && mods.ctrl_or_cmd() && g.resize.is_none();
@@ -230,6 +265,24 @@ pub fn down(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Window, cx
     }
     me.app.previous_selected_element_ids = me.app.selected_element_ids.clone();
     // the snapshot the drag reads, after the selection settled
+    g.ds = DragState::new(&me.scene);
+    me.gesture = Some(Gesture::Select(Box::new(g)));
+    cx.notify();
+}
+
+/// A press the text editor handed over (`handOverTextEditorPress`, then
+/// `hitEditedElement`): it moves what was edited, the text or its container,
+/// and nothing under the editor (no handle, nor an arrow's point or label).
+pub fn down_handed_over(me: &mut BoardView, p: [f64; 2], mods: Mods, text: &str, cx: &mut Context<BoardView>) {
+    // (the text is gone if emptied)
+    let Some(el) = me.scene.get_element(text).filter(|t| t.is_text() && !t.is_deleted).and_then(|t| me.scene.get_non_deleted_element(t.container_id().unwrap_or(&t.id))).cloned() else { return };
+    let mut g = gesture(me, p, mods);
+    g.hit = Some(el.id.clone());
+    g.all_hit = vec![el.id.clone()];
+    g.edited_text = Some(text.to_string());
+    // a fresh arrow editor, not the last press' (a point, the label) driving the drag
+    if me.linear.is_some() { let l = if el.is_linear() { LinearElementEditor::new(&el.id, &mut me.scene, false) } else { None }; me.set_linear(l); }
+    me.app.previous_selected_element_ids = me.app.selected_element_ids.clone();
     g.ds = DragState::new(&me.scene);
     me.gesture = Some(Gesture::Select(Box::new(g)));
     cx.notify();
@@ -404,12 +457,16 @@ fn duplicate_dragged(me: &mut BoardView, g: &mut SelectGesture, p: [f64; 2]) {
     }).collect();
     let dup_ids: Vec<String> = d.duplicated_elements.iter().map(|e| e.id.clone()).collect();
     g.hit = g.hit.as_ref().and_then(|h| d.orig_id_to_duplicate_id.get(h).cloned());
+    g.edited_text = g.edited_text.as_ref().and_then(|t| d.orig_id_to_duplicate_id.get(t).cloned());
     g.all_hit = g.all_hit.iter().filter_map(|h| d.orig_id_to_duplicate_id.get(h).cloned()).collect();
     g.drag_origin = p;
     me.scene.replace_all_elements(next);
     let targets: Vec<&Element> = dup_ids.iter().filter_map(|id| me.scene.get_non_deleted_element(id)).collect();
     get_selection_state_for_elements(&targets, me.scene.elements_including_deleted(), &me.app, false).apply(&mut me.app);
     me.sync_linear();
+    // numbered on from the start of the drag, captured on drop (`commit_dragged_duplicates`);
+    // the originals the drag reads after, as the markers may resize the duplicates
+    g.advances = advance_duplicated_list_markers(&dup_ids, &mut me.scene, &*m);
     for e in &d.duplicated_elements { if let Some(x) = me.scene.get_element(&e.id) { g.ds.original_elements.insert(e.id.clone(), x.clone()); } }
     for id in &sel {
         if me.scene.get_element(id).is_some_and(|e| e.bound_elements.as_ref().is_some_and(|b| b.iter().any(|b| b.kind == super::super::types::BoundType::Arrow))) {
@@ -513,9 +570,11 @@ pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window:
         let l = LinearElementEditor::new(h, &mut me.scene, false);
         me.set_linear(l);
     }
-    // `handleSelectionOnPointerUp`
+    // `handleSelectionOnPointerUp`: an alt-click selects the element below
+    let cycle = g.cycle.clone().filter(|_| !g.dragged && g.resize.as_ref().is_none_or(|r| !r.started));
+    if let Some(c) = &cycle { select_only(me, std::slice::from_ref(c), false); }
     let editing_line = me.linear.as_ref().is_some_and(|l| l.is_editing);
-    if let Some(h) = &hit && !g.dragged && !g.was_added && (!editing_line || !g.box_select) && me.app.active_tool.ty != ToolType::Lasso {
+    if cycle.is_none() && let Some(h) = &hit && !g.dragged && !g.was_added && (!editing_line || !g.box_select) && me.app.active_tool.ty != ToolType::Lasso {
         if mods.shift && !editing_line {
             if me.app.selected_element_ids.contains(h) {
                 remove(me, std::slice::from_ref(h));
@@ -537,7 +596,7 @@ pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window:
         a.frame_name_bound = None;
         super::super::collision::hit_element_bounding_box_only(&a)
     };
-    if me.app.active_tool.ty != ToolType::Lasso && !hit_el.as_ref().is_some_and(|e| e.is_elbow_arrow()) && !g.dragged && g.resize.as_ref().is_none_or(|r| !r.started)
+    if cycle.is_none() && me.app.active_tool.ty != ToolType::Lasso && !hit_el.as_ref().is_some_and(|e| e.is_elbow_arrow()) && !g.dragged && g.resize.as_ref().is_none_or(|r| !r.started)
         && ((hit_el.as_ref().is_some_and(|e| box_only(me, e))) || (hit_el.is_none() && g.hit_common_bbox)) {
         if me.linear.as_ref().is_some_and(|l| l.is_editing) {
             if let Some(l) = me.linear.clone() { me.set_linear(Some(linear::toggle_linear_editor(&l))); }
@@ -573,21 +632,31 @@ pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window:
     }
     let fs = me.app.active_tool.from_selection;
     if me.app.active_tool.ty == ToolType::Lasso && fs { me.app.active_tool = super::super::actions::update_active_tool(&me.app, ToolType::Selection); }
+    // the drag is captured with the markers as they were, numbered on after as their own step
+    if g.duplicated { apply_list_marker_advances(&g.advances, true, &mut me.scene, &*m); }
     me.commit(Some(if capture && me.text.is_none() { CaptureUpdateAction::Immediately } else { CaptureUpdateAction::Eventually }), cx);
+    if g.duplicated { commit_dragged_duplicates(me, &g, window, cx); }
 }
 
-/// `getTextBindableContainerAtPosition`.
-pub fn text_container_at(me: &BoardView, p: [f64; 2]) -> Option<String> {
-    let sel = me.selected_elements();
-    if sel.len() == 1 { return sel[0].is_text_bindable_container(false).then(|| sel[0].id.clone()); }
-    for e in me.scene.non_deleted_elements().rev() {
-        let [x1, y1, x2, y2, ..] = super::super::bounds::get_element_absolute_coords(e, &me.scene, false);
-        let hit = if e.is_arrow() {
-            super::super::collision::hit_element_itself(&super::super::collision::HitTestArgs::new(p, e, me.hit_threshold(e), &me.scene))
-        } else { x1 < p[0] && p[0] < x2 && y1 < p[1] && p[1] < y2 };
-        if hit { return e.is_text_bindable_container(false).then(|| e.id.clone()); }
+/// `commitDraggedDuplicates`, once the drop is committed: the list markers
+/// numbered on again, as a step of their own (undo reverts them first); then
+/// a duplicate edited: a single list item with text after its marker, that
+/// text selected (`1. |foo|`), else the duplicate of the text the drag ended
+/// the editing of, all of it selected (`editDuplicatedText`).
+fn commit_dragged_duplicates(me: &mut BoardView, g: &SelectGesture, window: &mut Window, cx: &mut Context<BoardView>) {
+    let m = me.m.clone();
+    let list_item = match g.advances.as_slice() { [a] if a.content_start < a.next_original_text.len() => Some(a.clone()), _ => None };
+    let edit = list_item.as_ref().map(|a| a.element_id.clone()).or_else(|| g.edited_text.clone());
+    if !g.advances.is_empty() {
+        apply_list_marker_advances(&g.advances, false, &mut me.scene, &*m);
+        me.commit(Some(CaptureUpdateAction::Immediately), cx);
     }
-    None
+    let Some(id) = edit else { return };
+    let Some(e) = me.scene.get_non_deleted_element(&id).filter(|e| e.is_text()) else { return };
+    let text = e.text().map_or("", |t| &t.original_text).to_string();
+    if list_item.as_ref().is_some_and(|a| a.next_original_text != text) { return; }
+    let start = super::text::Start { at_center: false, edit: super::text::Edit::This(id.clone()), select: Some(list_item.map_or(0, |a| a.content_start)..text.len()), ..super::text::Start::at([e.x, e.y]) };
+    super::text::start_editing_with(me, start, window, cx);
 }
 
 /// `arrowText.isBoundTextGrabbable`: the pointer is on the arrow's label
@@ -650,7 +719,7 @@ pub fn double_click(me: &mut BoardView, p: [f64; 2], mods: Mods, window: &mut Wi
     // text: in the container, on the text, or new at the pointer
     let container = if mods.ctrl_or_cmd() { None } else if sel.len() == 1 {
         sel[0].is_text_bindable_container(false).then(|| sel[0].id.clone())
-    } else { text_container_at(me, p) };
+    } else { me.text_container_at(p) };
     let mut at = p;
     if let Some(c) = container.as_ref().and_then(|c| me.scene.get_element(c)).cloned() {
         let itself = super::super::collision::hit_element_itself(&super::super::collision::HitTestArgs::new(p, &c, me.hit_threshold(&c), &me.scene));
