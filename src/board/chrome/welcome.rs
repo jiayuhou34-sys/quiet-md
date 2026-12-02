@@ -15,7 +15,8 @@ use crate::design::{Button, ButtonSize, Kbd};
 use crate::settings::tr;
 
 pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> Option<Div> {
-    let show = me.elements().is_empty() && me.tool() == Tool::Selection && me.text.is_none();
+    // (not in zen or view mode: `LayerUI`'s `renderWelcomeScreen`)
+    let show = me.elements().is_empty() && me.tool() == Tool::Selection && me.text.is_none() && !me.app.zen_mode_enabled && !me.app.view_mode_enabled;
     if !show { return None; }
     let g = design::geo();
     let muted = design::color::muted_foreground();

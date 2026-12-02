@@ -5,7 +5,7 @@
 
 use super::align::{Axis, Position};
 use super::actions::ConvertibleType;
-use super::app_state::ArrowType;
+use super::app_state::{ArrowType, BoxSelectionMode, InputDevice};
 use super::types::{Arrowhead, FillStyle, StrokeStyle, StrokeVariability, TextAlign, VerticalAlign};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -145,6 +145,18 @@ pub enum BoardAction {
     ToggleToolLock,
     /// `actionToggleShowHints` (主菜单 › 显示提示).
     ToggleShowHints,
+    /// `actionToggleZenMode` (⌥Z), `actionToggleViewMode` (⌥R),
+    /// `actionToggleStats` (⌥/: 元素属性).
+    ToggleZenMode,
+    ToggleViewMode,
+    ToggleStats,
+    /// A section of the stats panel opened or closed (`STATS_*` bit).
+    ToggleStatsPanel(u8),
+    /// 偏好设置 › 框选模式 (`appState.boxSelectionMode`), 输入设备 (`inputDevice`).
+    BoxSelection(BoxSelectionMode),
+    InputDevice(InputDevice),
+    /// `actionToggleTheme` (⇧⌥D): the app's appearance, light or dark.
+    ToggleAppearance,
     // other
     /// `actionClearCanvas` (the main menu's 重置画布, after its confirm dialog).
     ClearCanvas,
@@ -158,4 +170,17 @@ pub enum BoardAction {
     CopyElementLink,
     /// `actionLinkToElement`: the dialog picking an element to link the selected one to.
     LinkToElement,
+}
+
+impl BoardAction {
+    /// Runs in view mode: what upstream marks `viewMode: true` (the zoom,
+    /// the grid, the modes, the stats, the theme, help), the copies its view
+    /// mode context menu offers, Esc's deselect, and the preferences (the
+    /// main menu stays; `executeAction` doesn't ask).
+    pub fn in_view_mode(&self) -> bool {
+        use BoardAction::*;
+        matches!(self, ZoomIn | ZoomOut | ResetZoom | ZoomToFit | ZoomToSelection | ZoomToFitSelection | ToggleGrid | ToggleSnap | ToggleArrowBinding
+            | ToggleMidpointSnapping | ToggleToolLock | ToggleShowHints | ToggleZenMode | ToggleViewMode | ToggleStats | ToggleStatsPanel(_) | BoxSelection(_)
+            | InputDevice(_) | ToggleAppearance | ShowHelp | Copy | CopyAsPng | CopyAsSvg | CopyText | Deselect)
+    }
 }

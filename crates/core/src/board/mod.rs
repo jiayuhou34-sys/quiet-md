@@ -53,6 +53,7 @@ pub mod selection;
 pub mod shape;
 pub mod size_helpers;
 pub mod snapping;
+pub mod stats;
 pub mod sticky;
 pub mod text;
 pub mod text_edit;

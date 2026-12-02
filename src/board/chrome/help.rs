@@ -57,8 +57,12 @@ fn view() -> Vec<Row> {
         r(tr("缩放到选区", "Zoom to selection"), &["Shift+2"]),
         Row(tr("上下移动页面", "Move page up/down"), vec!["PgUp/PgDn".into()], false),
         Row(tr("左右移动页面", "Move page left/right"), vec![shortcut("Shift+PgUp/PgDn")], false),
+        r(tr("禅模式", "Zen mode"), &["Alt+Z"]),
         r(tr("吸附至对象", "Snap to objects"), &["Alt+S"]),
         r(tr("切换网格显示", "Toggle grid"), &["CtrlOrCmd+'"]),
+        r(tr("视图模式", "View mode"), &["Alt+R"]),
+        r(tr("切换浅色/深色主题", "Toggle light/dark theme"), &["Alt+Shift+D"]),
+        r(tr("画布与形状属性", "Canvas & Shape properties"), &["Alt+/"]),
         r(tr("退出画板", "Exit board"), &["Esc"]),
     ]
 }

@@ -176,7 +176,8 @@ fn pieces(hs: &[Hint]) -> Vec<Piece> {
 
 /// The hint line, under the tool bar (None: hints off, or nothing to say).
 pub(crate) fn line(me: &BoardView) -> Option<Div> {
-    if !me.app.show_hints { return None; }
+    // (it goes with the tool bar: not in zen or view mode)
+    if !me.app.show_hints || me.app.zen_mode_enabled || me.app.view_mode_enabled { return None; }
     let hs = hints(me);
     if hs.is_empty() { return None; }
     let g = design::geo();

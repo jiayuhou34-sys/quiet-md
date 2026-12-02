@@ -20,10 +20,12 @@ pub(crate) fn footer(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoEl
     let pct = format!("{}%", (me.viewport().zoom * 100.).round() as i64);
     let run = |a: BoardAction| cx.listener(move |me: &mut BoardView, _: &ClickEvent, window, cx| me.run(a.clone(), window, cx));
     let btn = |id: &'static str| Button::ghost(id).sized(ButtonSize::Sm);
+    let (zen, view) = (me.app.zen_mode_enabled, me.app.view_mode_enabled);
+    // zen mode keeps only the zoom level (`.zen-mode .zoom-actions`), view mode has no undo / redo
     let zoom = bar("board-zoom")
-        .child(btn("board-zoom-out").icon("minus").ex_tip_up(tr("缩小", "Zoom out"), Some(&shortcut("CtrlOrCmd+-"))).on_click(run(BoardAction::ZoomOut)))
+        .when(!zen, |d| d.child(btn("board-zoom-out").icon("minus").ex_tip_up(tr("缩小", "Zoom out"), Some(&shortcut("CtrlOrCmd+-"))).on_click(run(BoardAction::ZoomOut))))
         .child(btn("board-zoom-reset").label(pct).w(px(56.)).ex_tip_up(tr("重置缩放", "Reset zoom"), None).on_click(run(BoardAction::ResetZoom)))
-        .child(btn("board-zoom-in").icon("plus").ex_tip_up(tr("放大", "Zoom in"), Some(&shortcut("CtrlOrCmd++"))).on_click(run(BoardAction::ZoomIn)));
+        .when(!zen, |d| d.child(btn("board-zoom-in").icon("plus").ex_tip_up(tr("放大", "Zoom in"), Some(&shortcut("CtrlOrCmd++"))).on_click(run(BoardAction::ZoomIn))));
     let (u, r) = (me.can_undo(), me.can_redo());
     let undo = bar("board-history")
         .child(btn("board-undo").icon("arrow-undo").disabled(!u).when(u, |d| d.ex_tip_up(tr("撤销", "Undo"), Some(&shortcut("CtrlOrCmd+Z"))).on_click(run(BoardAction::Undo))))
@@ -33,8 +35,10 @@ pub(crate) fn footer(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoEl
         // no tooltip over the open dialog
         .when(!open, |d| d.ex_tip_up(tr("帮助", "Help"), Some("?")))
         .on_click(cx.listener(|me, _, _, cx| { let open = !me.help_open(); me.set_help_open(open, cx) })));
+    // `ExitZenModeButton`: bottom right, where help was (`Footer.tsx`)
+    let exit_zen = Button::outline("board-exit-zen").sized(ButtonSize::Sm).label(tr("退出禅模式", "Exit zen mode")).on_click(run(BoardAction::ToggleZenMode));
     div().absolute().left(px(style::PADDING)).right(px(style::PADDING)).bottom(px(style::PADDING)).flex().items_center().gap(px(8.))
-        .child(zoom).child(undo).child(div().flex_1()).child(help)
+        .child(zoom).when(!zen && !view, |d| d.child(undo)).child(div().flex_1()).map(|d| if zen { d.child(div().relative().children(crate::devtools::anchor_probe("board-exit-zen")).child(exit_zen)) } else { d.child(help) })
 }
 
 /// `.scroll-back-to-content`: bottom center, in line with the footer's bars.

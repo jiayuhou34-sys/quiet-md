@@ -24,6 +24,7 @@ pub mod frame_name;
 pub mod keys;
 pub mod links;
 pub mod overlay;
+pub mod prefs;
 pub mod render;
 pub mod run;
 pub mod text_editor;
@@ -51,10 +52,6 @@ use types::{Element, FileData};
 use viewport::{Canvas, Viewport};
 
 pub use keys::bind_keys;
-
-/// 显示提示 as last chosen in this run (upstream keeps `showHints` in the
-/// browser's storage): a board opens with it. Off at launch.
-pub(crate) static SHOW_HINTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub enum BoardEvent {
     /// 退出 / Esc with nothing left to cancel: back to the document (or out
@@ -213,7 +210,7 @@ impl BoardView {
     pub fn new(board: Arc<Board>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = AppState::default();
         app.apply_exported(&board.app);
-        app.show_hints = SHOW_HINTS.load(std::sync::atomic::Ordering::Relaxed);
+        prefs::load(&mut app);
         let bd = Arc::unwrap_or_clone(board);
         let mut v = BoardView {
             scene: Scene::new(bd.elements), files: bd.files, app, height: bd.height, store: Store::new(), history: History::new(),
@@ -549,7 +546,8 @@ impl Render for BoardView {
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
         div()
             .id("board")
-            .key_context("Board")
+            // view mode leaves out the editing keys (`keys::bind_keys`)
+            .key_context(if self.app.view_mode_enabled { "Board ViewMode" } else { "Board" })
             .track_focus(&self.focus)
             .occlude()
             .relative()
