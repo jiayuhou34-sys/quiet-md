@@ -83,7 +83,7 @@ mod board {
         let b = item("b", vec![rect("r2", 0., 0., 1., 1.)]);
         // the same elements under another item id: not unique
         let a2 = item("a2", a.elements.clone());
-        let merged = merge_library_items(&[a.clone()], &[b.clone(), a2]);
+        let merged = merge_library_items(std::slice::from_ref(&a), &[b.clone(), a2]);
         assert_eq!(merged.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         // another versionNonce is another item
         let mut a3 = a.clone();

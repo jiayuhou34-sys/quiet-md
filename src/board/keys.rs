@@ -345,6 +345,8 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     if me.help { me.help = false; cx.notify(); return; }
     // the search panel (upstream's sidebar closes on Esc anywhere but in a dialog or popup)
     if me.search.is_some() { return super::find::close(me, cx); }
+    // the library's tab (its own field's Esc clears its selection, then its search, first)
+    if me.library.is_some() { return super::library::escape_canvas(me, cx); }
     // a tool dragged out of the tool bar: dropped without a trace
     if matches!(me.gesture, Some(super::canvas::Gesture::ToolDrag(_))) { me.gesture = None; cx.notify(); return; }
     // a pending center click goes with the tool (`AppTextTool.cancel`)

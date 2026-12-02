@@ -2,7 +2,7 @@
 //! actions' `contextItemLabel` / `predicate`, `ContextMenu.tsx`,
 //! `ContextMenu.scss` and `actions/shortcuts.ts` @ 3a317b5: the canvas menu
 //! and the element menu, in upstream order, with the items we have (no
-//! library, minimap), and view mode's two short ones. Separators collapse when
+//! minimap), and view mode's two short ones. Separators collapse when
 //! the items between them are all hidden, as upstream's. Looks: the app's
 //! menu (`design::Popover`, `MenuItem`): the shortcut at the end, Delete
 //! destructive, toggles that are on checked; a keyboard menu
@@ -99,7 +99,9 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
         if can_bind_text(&selected, &me.scene) { v.push(row(tr("将文本绑定到容器", "Bind text to the container"), None, BoardAction::BindText)); }
         if !selected.is_empty() && can_wrap_text_in_container(&selected) { v.push(row(tr("将文本包围在容器中", "Wrap text in a container"), None, BoardAction::WrapTextInContainer)); }
         if can_ungroup(a) { v.push(row(tr("解除编组", "Ungroup selection"), Some("CtrlOrCmd+Shift+G"), BoardAction::Ungroup)); }
-        v.extend([Item::Sep,
+        // `actionAddToLibrary` (no predicate: refused with a toast for images and embeds)
+        v.extend([Item::Sep, row(tr("添加到素材库", "Add to library"), None, BoardAction::AddToLibrary)]);
+        v.extend([
             row(tr("下移一层", "Send backward"), Some("CtrlOrCmd+["), BoardAction::Layer(Layer::Backward)),
             row(tr("上移一层", "Bring forward"), Some("CtrlOrCmd+]"), BoardAction::Layer(Layer::Forward)),
             row(tr("置于底层", "Send to back"), Some(if mac { "CtrlOrCmd+Alt+[" } else { "CtrlOrCmd+Shift+[" }), BoardAction::Layer(Layer::Back)),

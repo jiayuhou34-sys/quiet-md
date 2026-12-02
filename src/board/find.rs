@@ -17,8 +17,9 @@
 //!   opens this with the query and the first match focused (`find_on_open`).
 //!
 //! Looks: upstream's is a tab of the default sidebar; ours is a panel on the
-//! right (`chrome::panel`: the popover's face), a `Field` with the search
-//! icon, ghost buttons, `MenuLabel` headings and `MenuItem` rows.
+//! right (`chrome::panel`: the popover's face) headed by the sidebar's tabs
+//! (this and the library, `library::tabs`: one open at a time), a `Field`
+//! with the search icon, ghost buttons, `MenuLabel` headings and `MenuItem` rows.
 //! Differs: no 350 ms debounce; Esc doesn't first clear the field (upstream
 //! closes too).
 
@@ -67,6 +68,8 @@ pub fn toggle(me: &mut BoardView, cx: &mut Context<BoardView>) {
 fn open(me: &mut BoardView, q: &str, cx: &mut Context<BoardView>) {
     me.menu = None;
     super::chrome::set_pop(None, cx);
+    // the sidebar's other tab
+    me.library = None;
     let field = cx.new(|cx| {
         let mut t = TextField::new(tr("在画布上查找文本…", "Find text on canvas..."), cx);
         t.size = 14.;
@@ -212,9 +215,7 @@ pub(crate) fn panel(me: &BoardView, window: &mut Window, cx: &mut Context<BoardV
     let qlen = q.chars().count();
     let focused = s.field.read(cx).focus_handle(cx).is_focused(window);
     let muted = design::color::muted_foreground();
-    let head = div().flex().items_center().justify_between()
-        .child(div().text_size(px(g.text)).font_weight(FontWeight::SEMIBOLD).child(tr("在画布上查找", "Find on canvas")))
-        .child(Button::ghost("board-search-close").sized(ButtonSize::Sm).icon("x").on_click(cx.listener(|me, _, _, cx| close(me, cx))));
+    let head = super::library::tabs(super::library::Tab::Search, cx);
     let field = design::Field::new("board-search-field").focused(focused).relative().children(crate::devtools::anchor_probe("board-search-field"))
         .child(design::icon("search", 16., muted)).child(div().flex_1().min_w_0().child(s.field.clone()));
     let n = s.items.len();

@@ -13,8 +13,8 @@
 //! (`assets/icons/`), but for the style options' pictures of what they draw
 //! (fill, stroke, sloppiness, arrowheads …), which stay upstream's
 //! (`assets/icons/excalidraw/`). The canvas itself keeps upstream's look
-//! (`style.rs`). Differs: no collaboration, library, sidebars, AI, socials,
-//! minimap, compact or mobile layouts; the main menu adds 退出,
+//! (`style.rs`). Differs: no collaboration, AI, socials,
+//! minimap, compact or mobile layouts (the library's sidebar is `board::library`, beside find on canvas); the main menu adds 退出,
 //! and the top left keeps room for the window's traffic lights. Everything here
 //! only reads `BoardView` and dispatches `BoardAction`s / `set_tool`.
 //!
@@ -53,7 +53,9 @@ use std::collections::HashMap;
 /// The chrome's open popup (upstream `appState.openPopup` / `openMenu`; one
 /// at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Pop { Stroke, Background, StartArrowhead, EndArrowhead, Font, ExtraTools, MainMenu, CanvasBackground, ClearCanvas, Preferences }
+pub(crate) enum Pop { Stroke, Background, StartArrowhead, EndArrowhead, Font, ExtraTools, MainMenu, CanvasBackground, ClearCanvas, Preferences,
+    /// The library's … menu and its 移除 / 重置库 confirmation (`board::library`).
+    LibraryMenu, LibraryRemove }
 
 thread_local! {
     /// Chrome-only state, per board view: which popup is open.
@@ -84,7 +86,7 @@ pub(crate) struct ChromeView {
     board: WeakEntity<BoardView>,
     /// The selection scope and app state it last redrew for.
     seen: Option<(super::ScopeStamp, super::app_state::AppState)>,
-    /// Where the keys go while the help or the clear-canvas confirmation is open.
+    /// Where the keys go while the help or a confirmation (clear canvas, the library's) is open.
     dialog: design::DialogFocus,
     _watch: Subscription,
 }
@@ -107,7 +109,7 @@ impl ChromeView {
 impl Render for ChromeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(board) = self.board.upgrade() else { return div().into_any_element() };
-        let open = board.read(cx).help_open() || pop_of(board.entity_id()) == Some(Pop::ClearCanvas);
+        let open = board.read(cx).help_open() || matches!(pop_of(board.entity_id()), Some(Pop::ClearCanvas | Pop::LibraryRemove));
         self.dialog.sync(open, window, cx);
         let dialog = &self.dialog;
         board.update(cx, |me, cx| render(me, dialog, window, cx).into_any_element())
@@ -127,6 +129,8 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
         .child(menu::main_menu(me, window, cx))
         .children(toolbar::render(me, cx))
         .when_some(panel, |d, p| d.child(p))
+        // the sidebar's trigger, top right over the stats (`DefaultSidebarTriggerTunnel`)
+        .children(crate::board::library::trigger(me, cx))
         .children(stats::render(me, window, cx))
         // view mode's way out (`ExitViewModeButton`, upstream's on phones only)
         .when(me.app_state().view_mode_enabled, |d| d.child(div().absolute().top(px(style::TOP_PADDING + design::toolbar::TOOLBAR_PAD)).right(px(style::PADDING)).children(crate::devtools::anchor_probe("board-exit-view"))
@@ -139,6 +143,7 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
         .when_some(context_menu::render(me, window, cx), |d, m| d.child(m))
         .when(me.help_open(), |d| d.child(help::render(dialog, window, cx)))
         .when(pop(cx) == Some(Pop::ClearCanvas), |d| d.child(help::clear_canvas(dialog, window, cx)))
+        .when(pop(cx) == Some(Pop::LibraryRemove), |d| { let dl = crate::board::library::confirm_remove(me, dialog, cx); d.child(help::modal("board-lib-remove-dialog", dl, false, |_, cx| set_pop(None, cx), cx)) })
 }
 
 // ---------------------------------------------------------------------------

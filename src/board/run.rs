@@ -48,6 +48,8 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             let id = me.selected_elements()[0].id.clone();
             return super::links::open_dialog(me, &id, window, cx);
         }
+        BoardAction::AddToLibrary => { me.finish_pending(window, cx); return super::library::add_selection(me, false, cx); }
+        BoardAction::ToggleLibrary => return super::library::toggle(me, cx),
         // `actionToggleTheme`: the app's 外观 (its own ⌘⇧D handler)
         BoardAction::ToggleAppearance => { cx.dispatch_action(&crate::app::ToggleDarkMode); return; }
         _ => {}
@@ -140,7 +142,7 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::Arrowhead(end, h) => action_change_arrowhead(&els, &app, if end == End::Start { StartOrEnd::Start } else { StartOrEnd::End }, h),
         BoardAction::ArrowType(t) => action_change_arrow_type(&els, &app, t),
         BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection | BoardAction::ShowHelp
-            | BoardAction::Link | BoardAction::CopyElementLink | BoardAction::LinkToElement => unreachable!(),
+            | BoardAction::Link | BoardAction::CopyElementLink | BoardAction::LinkToElement | BoardAction::AddToLibrary | BoardAction::ToggleLibrary => unreachable!(),
         BoardAction::ToggleGrid => {
             let mut a = app.clone();
             a.grid_mode_enabled = !a.grid_mode_enabled;
