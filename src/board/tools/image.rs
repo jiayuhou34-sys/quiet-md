@@ -35,7 +35,8 @@ pub fn pick_images(me: &mut BoardView, window: &mut Window, cx: &mut Context<Boa
 /// Files dropped on the canvas (`handleAppOnDrop` → core's `route_drop`):
 /// a `.excalidraw` file, or a lone PNG / SVG with a scene in it, puts its
 /// elements in where it fell (upstream replaces the scene with a dropped
-/// file; inside a document we add to it instead); images go in as images.
+/// file; inside a document we add to it instead); images go in as images; a
+/// library file goes into the library (`library::import_json`).
 pub fn drop_files(me: &mut BoardView, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<BoardView>) {
     let at = me.scene_point(me.pointer);
     let read: Vec<(String, Vec<u8>)> = paths.iter().filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), fdl_core::vfs::read(p).ok()?))).collect();
@@ -49,6 +50,8 @@ pub fn drop_files(me: &mut BoardView, paths: Vec<PathBuf>, window: &mut Window, 
             let picked: Vec<PathBuf> = ix.into_iter().filter_map(|i| paths.get(i).cloned()).collect();
             insert_files(me, picked, at, window, cx);
         }
+        // a `.excalidrawlib` (`loadSceneOrLibraryFromBlob`'s library branch): merged into the library
+        DropContent::Error(super::super::restore::LoadError::Library) => { if let Some((_, b)) = read.first() { super::super::library::import_json(me, &String::from_utf8_lossy(b), cx); } }
         DropContent::Error(_) | DropContent::Nothing => {}
     }
 }

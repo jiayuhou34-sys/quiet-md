@@ -203,6 +203,7 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_mouse_up_out(MouseButton::Middle, cx.listener(up))
         .on_mouse_up_out(MouseButton::Right, cx.listener(up))
         .on_drop(cx.listener(|me, paths: &ExternalPaths, window, cx| tools::image::drop_files(me, paths.paths().to_vec(), window, cx)))
+        .on_drop(cx.listener(|me, d: &super::library::LibraryDrag, window, cx| super::library::dropped(me, d, window, cx)))
         .on_key_down(cx.listener(|me, ev: &KeyDownEvent, window, cx| {
             // (a space typed in a field isn't panning)
             if ev.keystroke.key == "space" && !me.space && me.focus.is_focused(window) { me.space = true; cx.notify(); }

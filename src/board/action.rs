@@ -183,6 +183,11 @@ pub enum BoardAction {
     CopyElementLink,
     /// `actionLinkToElement`: the dialog picking an element to link the selected one to.
     LinkToElement,
+    // the library (`library`)
+    /// `actionAddToLibrary`: the selection becomes a library item.
+    AddToLibrary,
+    /// The sidebar's trigger (the palette's 素材库): the library's panel, or shut.
+    ToggleLibrary,
 }
 
 impl BoardAction {

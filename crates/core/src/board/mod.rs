@@ -44,6 +44,7 @@ pub mod json;
 pub mod linear;
 pub mod lasso;
 pub mod laser;
+pub mod library;
 pub mod list_marker;
 pub mod math;
 pub mod mutate;

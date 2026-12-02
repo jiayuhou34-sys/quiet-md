@@ -17,7 +17,11 @@
 //!   keys are its, Tab stays in, and go back to the board when it closes),
 //!   the field marked autofocus, the rows `MenuItem`s with a `KbdGroup`.
 //!
-//! Differs: no library items, export dialog, save / open, text to diagram,
+//! The library: 素材库 (the sidebar) and 添加到素材库 (ours: upstream has it in the
+//! right-click menu only), and, while searching, the named library items
+//! (`libraryCommands`, inserted at the view's center).
+//!
+//! Differs: no export dialog, save / open, text to diagram,
 //! Mermaid, minimap, nor tools we don't have (P8's will join their group);
 //! no icons on the rows; in view mode only what view mode runs is listed
 //! (upstream lists what isn't marked `viewMode: false`).
@@ -36,22 +40,22 @@ use fdl_core::board::fuzzy::{filter, haystack, palette_query};
 
 /// `DEFAULT_CATEGORIES` and `getCategoryOrder`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Cat { App = 1, Export = 2, Editor = 3, Tools = 4, Elements = 5 }
+pub(crate) enum Cat { App = 1, Export = 2, Editor = 3, Tools = 4, Elements = 5, Library = 10 }
 
 fn cat_title(c: Cat) -> &'static str {
-    match c { Cat::App => tr("应用", "App"), Cat::Export => tr("导出", "Export"), Cat::Editor => tr("编辑器", "Editor"), Cat::Tools => tr("工具", "Tools"), Cat::Elements => tr("元素", "Elements") }
+    match c { Cat::App => tr("应用", "App"), Cat::Export => tr("导出", "Export"), Cat::Editor => tr("编辑器", "Editor"), Cat::Tools => tr("工具", "Tools"), Cat::Elements => tr("元素", "Elements"), Cat::Library => tr("素材库", "Library") }
 }
 
 /// What a command does (`perform`).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Do { Act(BoardAction), Tool(Tool), Pop(Pop), Search, ShapeSwitch, Font(bool) }
+pub(crate) enum Do { Act(BoardAction), Tool(Tool), Pop(Pop), Search, ShapeSwitch, Font(bool), LibraryItem(String) }
 
 #[derive(Clone)]
-pub(crate) struct Cmd { pub(crate) label: &'static str, hay: String, cat: Cat, shortcut: Option<String>, run: Do, available: bool }
+pub(crate) struct Cmd { pub(crate) label: SharedString, hay: String, cat: Cat, shortcut: Option<String>, run: Do, available: bool }
 
 thread_local! {
     /// `lastUsedPaletteItem`, by label (as upstream finds it again).
-    static LAST: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static LAST: std::cell::RefCell<Option<SharedString>> = const { std::cell::RefCell::new(None) };
 }
 
 pub struct Palette {
@@ -59,7 +63,7 @@ pub struct Palette {
     _sub: Subscription,
     cmds: Vec<Cmd>,
     /// `currentCommand`, by label.
-    pub(crate) current: Option<&'static str>,
+    pub(crate) current: Option<SharedString>,
     scroll: ScrollHandle,
 }
 
@@ -79,7 +83,7 @@ fn commands(me: &BoardView) -> Vec<Cmd> {
         let mut words: Vec<&str> = keywords.to_vec();
         let en_l = en.to_lowercase();
         if label != en { words.insert(0, &en_l); }
-        v.push(Cmd { label, hay: haystack(label, &words), cat, shortcut: k.map(shortcut), run, available });
+        v.push(Cmd { label: label.into(), hay: haystack(label, &words), cat, shortcut: k.map(shortcut), run, available });
     };
     use BoardAction as B;
     let act = Do::Act;
@@ -150,6 +154,8 @@ fn commands(me: &BoardView) -> Vec<Cmd> {
     let dark = crate::theme::dark();
     add(Cat::App, if dark { ("浅色模式", "Light mode") } else { ("深色模式", "Dark mode") }, Some("Shift+Alt+D"), &[], act(B::ToggleAppearance), true);
     add(Cat::App, ("在画布上查找", "Find on canvas"), None, &["search", "find"], Do::Search, true);
+    add(Cat::App, ("素材库", "Library"), None, &[], act(B::ToggleLibrary), !a.view_mode_enabled);
+    add(Cat::Elements, ("添加到素材库", "Add to library"), None, &[], act(B::AddToLibrary), any);
     let switch = crate::board::actions::get_conversion_type_from_elements(&sel).is_some();
     add(Cat::Elements, ("切换形状", "Switch shape"), None, &[], Do::ShapeSwitch, switch);
     add(Cat::Elements, ("更改描边颜色", "Change stroke color"), None, &["color", "outline"], Do::Pop(Pop::Stroke), any && sel.iter().any(|e| has_stroke_color(e.ty())));
@@ -168,9 +174,16 @@ fn commands(me: &BoardView) -> Vec<Cmd> {
     v
 }
 
+/// `libraryCommands`: the named library items (listed while searching), each inserted at the view's center.
+fn library_commands(me: &BoardView, cx: &App) -> Vec<Cmd> {
+    if me.app_state().view_mode_enabled { return vec![]; }
+    crate::board::library::items(cx).iter().filter_map(|i| { let n = i.name.as_deref().filter(|n| !n.is_empty())?;
+        Some(Cmd { label: n.to_string().into(), hay: fdl_core::board::fuzzy::deburr(&n.to_lowercase()), cat: Cat::Library, shortcut: None, run: Do::LibraryItem(i.id.clone()), available: true }) }).collect()
+}
+
 impl Palette {
     fn query(&self, cx: &App) -> String { self.field.read(cx).text.clone() }
-    fn last(&self) -> Option<usize> { LAST.with(|l| l.get()).and_then(|l| self.cmds.iter().position(|c| c.label == l)) }
+    fn last(&self) -> Option<usize> { LAST.with(|l| l.borrow().clone()).and_then(|l| self.cmds.iter().position(|c| c.label == l)) }
     fn index(&self, label: &str) -> Option<usize> { self.cmds.iter().position(|c| c.label == label) }
 
     /// The recent command shown (the field empty), and whether it can run (`shouldConsiderLastUsed`).
@@ -179,7 +192,8 @@ impl Palette {
     /// `commandsByCategory` flattened: what matches, in the order shown.
     fn matching(&self, cx: &App) -> Vec<usize> {
         let q = self.query(cx);
-        let mut avail: Vec<usize> = (0..self.cmds.len()).filter(|&i| self.cmds[i].available).collect();
+        // the library's items only while searching (`libraryCommands`)
+        let mut avail: Vec<usize> = (0..self.cmds.len()).filter(|&i| self.cmds[i].available && (!q.is_empty() || self.cmds[i].cat != Cat::Library)).collect();
         avail.sort_by_key(|&i| self.cmds[i].cat);
         let found: Vec<usize> = if q.is_empty() {
             let last = self.recent(cx).filter(|r| r.1).map(|r| r.0);
@@ -208,28 +222,28 @@ impl Palette {
     /// After the query changed: the recent command, else the first match.
     fn reset_current(&mut self, cx: &App) {
         let recent = self.recent(cx).filter(|r| r.1).map(|r| r.0);
-        self.current = recent.or_else(|| self.matching(cx).first().copied()).map(|i| self.cmds[i].label);
+        self.current = recent.or_else(|| self.matching(cx).first().copied()).map(|i| self.cmds[i].label.clone());
     }
 
     /// ↑ / ↓ (`handleKeyDown`).
     fn step(&mut self, down: bool, cx: &App) {
         let list = self.matching(cx);
-        let last = self.recent(cx).filter(|r| r.1).map(|r| self.cmds[r.0].label);
-        let index = self.current.and_then(|c| list.iter().position(|&i| self.cmds[i].label == c));
+        let last = self.recent(cx).filter(|r| r.1).map(|r| self.cmds[r.0].label.clone());
+        let index = self.current.as_ref().and_then(|c| list.iter().position(|&i| &self.cmds[i].label == c));
         let n = list.len();
         if let Some(last) = last {
             if down && (self.current.is_none() || index == Some(n.wrapping_sub(1))) { self.current = Some(last); return; }
             if !down && index == Some(0) { self.current = Some(last); return; }
-            if self.current == Some(last) { self.current = if down { list.first() } else { list.last() }.map(|&i| self.cmds[i].label); return; }
+            if self.current.as_ref() == Some(&last) { self.current = if down { list.first() } else { list.last() }.map(|&i| self.cmds[i].label.clone()); return; }
         }
         if n == 0 { return; }
         let next = match (down, index) { (true, None) => 0, (true, Some(i)) => (i + 1) % n, (false, None) | (false, Some(0)) => n - 1, (false, Some(i)) => i - 1 };
-        self.current = Some(self.cmds[list[next]].label);
+        self.current = Some(self.cmds[list[next]].label.clone());
     }
 
     fn scroll_to_current(&self, cx: &App) {
-        let Some(c) = self.current else { return };
-        if let Some(r) = self.rows(cx).iter().position(|r| matches!(r, Row::Cmd(i, _) if self.cmds[*i].label == c)) { self.scroll.scroll_to_item(r); }
+        let Some(c) = &self.current else { return };
+        if let Some(r) = self.rows(cx).iter().position(|r| matches!(r, Row::Cmd(i, _) if &self.cmds[*i].label == c)) { self.scroll.scroll_to_item(r); }
     }
 }
 
@@ -240,7 +254,9 @@ pub(crate) fn toggle(me: &mut BoardView, window: &mut Window, cx: &mut Context<B
     me.menu = None;
     me.help = false;
     set_pop(None, cx);
-    let cmds = commands(me);
+    crate::board::library::ensure(cx);
+    let mut cmds = commands(me);
+    cmds.extend(library_commands(me, cx));
     let field = cx.new(|cx| {
         let mut t = TextField::new(tr("搜索菜单、命令、探索隐藏功能", "Search menus, commands, and discover hidden gems"), cx);
         t.size = 14.;
@@ -253,7 +269,7 @@ pub(crate) fn toggle(me: &mut BoardView, window: &mut Window, cx: &mut Context<B
         match ev {
             TextFieldEvent::Changed => p.reset_current(cx),
             TextFieldEvent::Up | TextFieldEvent::Down => { p.step(*ev == TextFieldEvent::Down, cx); p.scroll_to_current(cx); }
-            TextFieldEvent::Submit => { if let Some(i) = p.current.and_then(|c| p.index(c)) { return execute(me, i, window, cx); } }
+            TextFieldEvent::Submit => { if let Some(i) = p.current.as_ref().and_then(|c| p.index(c)) { return execute(me, i, window, cx); } }
             TextFieldEvent::Cancel => { me.palette = None; }
             _ => return,
         }
@@ -270,7 +286,7 @@ fn execute(me: &mut BoardView, i: usize, window: &mut Window, cx: &mut Context<B
     let Some(p) = me.palette.take() else { return };
     let c = p.cmds[i].clone();
     if !c.available { me.palette = Some(p); return; }
-    LAST.with(|l| l.set(Some(c.label)));
+    LAST.with(|l| *l.borrow_mut() = Some(c.label.clone()));
     cx.notify();
     match c.run {
         Do::Act(a) => me.run(a, window, cx),
@@ -279,6 +295,7 @@ fn execute(me: &mut BoardView, i: usize, window: &mut Window, cx: &mut Context<B
         Do::Search => crate::board::find::toggle(me, cx),
         Do::ShapeSwitch => { if me.convert.is_none() { super::convert::tab(me, false, window, cx); } }
         Do::Font(bigger) => crate::board::run::font_step(me, bigger, window, cx),
+        Do::LibraryItem(id) => crate::board::library::insert(me, &[id], None, window, cx),
     }
 }
 
@@ -316,10 +333,10 @@ pub(crate) fn render(me: &mut BoardView, window: &mut Window, cx: &mut Context<B
             Row::Title(t) => list.child(MenuLabel::new(t)),
             Row::Cmd(i, recent) => {
                 let c = &p.cmds[i];
-                let label = c.label;
-                list.child(MenuItem::new(("board-palette-row", i + if recent { 10_000 } else { 0 })).label(label).selected(p.current == Some(label)).disabled(!c.available)
+                let label = c.label.clone();
+                list.child(MenuItem::new(("board-palette-row", i + if recent { 10_000 } else { 0 })).label(label.clone()).selected(p.current.as_ref() == Some(&label)).disabled(!c.available)
                     .when_some(c.shortcut.as_deref(), |d, k| d.child(caps(k)))
-                    .on_mouse_move(cx.listener(move |me, _: &MouseMoveEvent, _, cx| if let Some(p) = &mut me.palette && p.current != Some(label) { p.current = Some(label); cx.notify(); }))
+                    .on_mouse_move(cx.listener(move |me, _: &MouseMoveEvent, _, cx| if let Some(p) = &mut me.palette && p.current.as_ref() != Some(&label) { p.current = Some(label.clone()); cx.notify(); }))
                     .on_click(cx.listener(move |me, _, window, cx| execute(me, i, window, cx))))
             }
         };
@@ -337,6 +354,6 @@ pub(crate) fn render(me: &mut BoardView, window: &mut Window, cx: &mut Context<B
 pub(crate) fn state(me: &BoardView, cx: &App) -> String {
     match &me.palette {
         None => "palette=- current=-".into(),
-        Some(p) => format!("palette=[{}] current={} rows={}", p.query(cx).replace(' ', "_"), p.current.unwrap_or("-").replace(' ', "_"), p.matching(cx).len()),
+        Some(p) => format!("palette=[{}] current={} rows={}", p.query(cx).replace(' ', "_"), p.current.as_deref().unwrap_or("-").replace(' ', "_"), p.matching(cx).len()),
     }
 }

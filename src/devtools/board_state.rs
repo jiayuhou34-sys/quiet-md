@@ -45,11 +45,11 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
         Some(H::Arrow(_, a)) => format!("arrow:{a:?}") };
     let edit = me.text.as_ref().map(|t| word(&t.field.read(cx).text)).unwrap_or("-".into());
     let sizes: Vec<String> = me.scene.non_deleted_elements().filter(|e| !e.is_text()).map(|e| format!("{:?}/{:.0}x{:.0}", e.ty(), e.width, e.height)).collect();
-    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} texts=[{}] hover={hover} cursor={:?} edit={edit} shapes=[{}] font={} {aids} {} {} {}",
+    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} texts=[{}] hover={hover} cursor={:?} edit={edit} shapes=[{}] font={} {aids} {} {} {} {}",
         a.active_tool.ty, a.active_tool.locked, a.current_item_arrow_type, vp.zoom, vp.scroll_x, vp.scroll_y,
         me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability, texts.join(" "), me.hover_cursor, sizes.join(" "),
         me.scene.non_deleted_elements().filter_map(|e| e.text()).map(|t| format!("{:.0}", t.font_size)).collect::<Vec<_>>().join(","), crate::board::links::state(me, cx),
-        crate::board::find::state(me, cx), crate::board::chrome::palette::state(me, cx));
+        crate::board::find::state(me, cx), crate::board::chrome::palette::state(me, cx), crate::board::library::state(me, cx));
     // the new tools (board-parity P8a)
     let bgs: Vec<String> = me.scene.non_deleted_elements().map(|e| format!("{:?}/{}/{:?}/{}", e.ty(), e.background_color, e.fill_style, e.stroke_color)).collect();
     let dropper = me.eye_dropper.as_ref().map_or("-".into(), |d| format!("{:?}/{}", d.stroke, crate::board::eye_dropper::to_apply(d.shown)));

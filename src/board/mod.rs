@@ -24,6 +24,7 @@ pub mod fonts;
 pub mod font_hint;
 pub mod frame_name;
 pub mod keys;
+pub mod library;
 pub mod links;
 pub mod overlay;
 pub mod prefs;
@@ -193,6 +194,8 @@ pub struct BoardView {
     /// The command palette (⌘/, ⇧⌘P: `chrome::palette`) and the focus it holds.
     pub(crate) palette: Option<chrome::palette::Palette>,
     pub(crate) palette_focus: Option<crate::design::DialogFocus>,
+    /// The library's tab of the sidebar (`library`), when open.
+    pub(crate) library: Option<library::LibraryPanel>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -236,7 +239,7 @@ impl BoardView {
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
-            wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None,
+            wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None, library: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -245,6 +248,8 @@ impl BoardView {
         cx.observe_global::<crate::font_downloads::Changed>(|me, cx| {
             if cx.global::<crate::font_downloads::Changed>().ok && cx.global::<crate::font_downloads::Changed>().id == crate::font_downloads::XIAOLAI { me.fonts_arrived(cx) }
         }).detach();
+        // the library is the app's: another board's change shows in an open panel
+        cx.observe_global::<library::Library>(|me, cx| if me.library.is_some() { cx.notify() }).detach();
         v
     }
 
@@ -568,6 +573,8 @@ impl Render for BoardView {
         let link_dialog = links::dialog(self, window, cx);
         find::grab(self, window, cx);
         let search = find::panel(self, window, cx);
+        library::grab(self, window, cx);
+        let library = library::panel(self, window, cx);
         let me = cx.entity();
         let chrome = self.chrome.get_or_insert_with(|| cx.new(|cx| chrome::ChromeView::new(&me, cx))).clone();
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
@@ -593,8 +600,9 @@ impl Render for BoardView {
             // the link popup over the chrome (upstream's `--zIndex-hyperlinkContainer` is over the UI layer)
             .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(link_tip).children(link_popup))
             .children(link_dialog)
-            // find on canvas, on the right over the chrome (upstream's sidebar)
+            // find on canvas and the library, on the right over the chrome (upstream's sidebar's two tabs)
             .children(search)
+            .children(library)
             .children(palette)
             // the hint line follows gestures the cached chrome doesn't redraw for
             .children(chrome::hints::line(self))
