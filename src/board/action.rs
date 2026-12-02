@@ -137,6 +137,8 @@ pub enum BoardAction {
     ToggleArrowBinding,
     ToggleMidpointSnapping,
     ToggleToolLock,
+    /// `actionToggleShowHints` (主菜单 › 显示提示).
+    ToggleShowHints,
     // other
     /// `actionClearCanvas` (the main menu's 重置画布, after its confirm dialog).
     ClearCanvas,

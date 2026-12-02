@@ -1,6 +1,7 @@
 //! 画板的界面外壳, after Excalidraw's `LayerUI.tsx` @ 3a317b5: the main menu
-//! (top left, `MainMenu`), the tool bar (top center, `Toolbar.tsx`; no
-//! `HintViewer` line under it), the styles panel (left,
+//! (top left, `MainMenu`), the tool bar (top center, `Toolbar.tsx`; its
+//! `HintViewer` line, off unless 显示提示, is drawn by the board view:
+//! `hints`), the styles panel (left,
 //! `SelectedShapeActions`), the footer (zoom, undo / redo, help), the context
 //! menu and the help dialog. Upstream decides what each piece contains, when
 //! it shows and in what order; the looks are the app's design system
@@ -27,13 +28,15 @@ pub mod colors;
 mod context_menu;
 mod controls;
 mod help;
+pub(crate) mod hints;
 mod menu;
 mod properties;
 pub mod style;
 mod tip;
 mod toolbar;
+pub(crate) mod unlock;
+mod welcome;
 
-pub(crate) use properties::arrowhead_key;
 
 use super::BoardView;
 use crate::design;
@@ -115,7 +118,10 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
         .child(menu::main_menu(me, window, cx))
         .child(toolbar::render(me, cx))
         .when_some(panel, |d, p| d.child(p))
+        // after the top bar in the Tab order, as upstream's `WelcomeScreenCenterTunnel` in `LayerUI`
+        .when_some(welcome::render(me, cx), |d, w| d.child(w))
         .child(controls::footer(me, cx))
+        .when(me.scrolled_outside && me.text.is_none(), |d| d.child(controls::scroll_back(cx)))
         .when_some(context_menu::render(me, window, cx), |d, m| d.child(m))
         .when(me.help_open(), |d| d.child(help::render(dialog, window, cx)))
         .when(pop(cx) == Some(Pop::ClearCanvas), |d| d.child(help::clear_canvas(dialog, window, cx)))

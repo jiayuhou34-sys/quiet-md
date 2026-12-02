@@ -5,6 +5,10 @@
 //! `design::Toolbar` of ghost sm `Button`s (Nucleo's icons; the level 56 wide),
 //! those that can't act now disabled, help `selected` while its dialog is
 //! open. Differs: no minimap toggle or zen-mode exit.
+//!
+//! Between them, while no element is on screen (`scrolledOutside`), the
+//! 滚动回到内容 button (`LayerUI.tsx`'s `.scroll-back-to-content`, a
+//! labelled ghost button on its own bar here).
 
 use super::*;
 use super::tip::ExTip;
@@ -31,4 +35,11 @@ pub(crate) fn footer(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoEl
         .on_click(cx.listener(|me, _, _, cx| { let open = !me.help_open(); me.set_help_open(open, cx) })));
     div().absolute().left(px(style::PADDING)).right(px(style::PADDING)).bottom(px(style::PADDING)).flex().items_center().gap(px(8.))
         .child(zoom).child(undo).child(div().flex_1()).child(help)
+}
+
+/// `.scroll-back-to-content`: bottom center, in line with the footer's bars.
+pub(crate) fn scroll_back(cx: &mut Context<BoardView>) -> impl IntoElement {
+    let b = bar("board-scroll-back-bar").child(Button::ghost("board-scroll-back").sized(ButtonSize::Sm).label(tr("滚动回到内容", "Scroll back to content"))
+        .on_click(cx.listener(|me, _, _, cx| me.scroll_back_to_content(cx))));
+    div().absolute().left_0().right_0().bottom(px(style::PADDING)).flex().justify_center().child(b)
 }

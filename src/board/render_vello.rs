@@ -105,6 +105,9 @@ impl Vello {
         self.ctx.fill_rect(&Rect::new(0., 0., w as f64, h as f64));
     }
 
+    /// The frame being drawn (the grid draws into it, `render_grid.rs`).
+    pub fn ctx(&mut self) -> &mut RenderContext { &mut self.ctx }
+
     /// Draws one element. `clip`: its frame clip (scene polygon); `fade`:
     /// the dim factor; `src` finds image pixels.
     #[allow(clippy::too_many_arguments)]

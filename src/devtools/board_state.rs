@@ -1,6 +1,8 @@
 //! `board-state <label>`: one log line of the open 画板's state for
 //! tools/harness/board_keys.py (the tool, the viewport, the selection, the
-//! line editor, the right-click menu), read back by the script.
+//! line editor, the right-click menu; for board_canvas.py the last
+//! element's box, 显示提示, the cursor hint, the unlock popup's id, whether
+//! the view is off the content and the scroll bars), read back by the script.
 use super::*;
 use crate::app::Workspace;
 
@@ -14,7 +16,13 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
         format!("{:?}/{}/{:?}/{}", e.ty(), l.map_or(0, |l| l.points.len()), l.and_then(|l| l.end_arrowhead), e.is_line_polygon())
     }).collect();
     let pts = me.linear.as_ref().filter(|l| l.is_editing).map(|l| format!("{:?}", l.selected_points_indices.clone().unwrap_or_default())).unwrap_or("-".into());
-    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?}",
+    // the canvas aids (board-parity P2): the last element's box, hints, the unlock popup, scroll bars
+    let last = me.scene.non_deleted_elements().last().map_or("-".into(), |e| format!("{:.1},{:.1},{:.1},{:.1}", e.x, e.y, e.width, e.height));
+    let bars = me.scroll_bars();
+    let aids = format!("last={last} hints={} cursor_hint={} locked_id={} outside={} hbar={} vbar={} grid={}",
+        a.show_hints, me.cursor_hint.map_or("-".into(), |h| format!("{:?}", h.what).replace(' ', "")), a.active_locked_id.as_deref().unwrap_or("-"), me.scrolled_outside,
+        bars.horizontal.is_some(), bars.vertical.is_some(), a.grid_mode_enabled);
+    eprintln!("devtools: board-state {label} tool={:?} locked={} arrow={:?} zoom={:.3} scroll={:.1},{:.1} elements={} selected=[{}] editing={} menu={} variability={:?} {aids}",
         a.active_tool.ty, a.active_tool.locked, a.current_item_arrow_type, vp.zoom, vp.scroll_x, vp.scroll_y,
         me.scene.non_deleted_elements().count(), sel.join(" "), pts, me.menu.is_some(), a.current_item_stroke_variability);
 }

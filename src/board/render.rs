@@ -55,6 +55,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 mod geom;
 #[path = "render_vello.rs"]
 mod vello;
+#[path = "render_grid.rs"]
+mod grid;
 
 /// Text shaped for the vello backend: glyphs by font, at local positions.
 type VText = Vec<(FontId, Vec<(GlyphId, [f64; 2])>)>;
@@ -205,6 +207,13 @@ pub struct Painter {
     vello_key: Option<u64>,
     /// Whether Xiaolai was here at the last paint (`clear` when it comes).
     xiaolai: bool,
+    /// The grid's size and step when it shows (`renderGrid`: the board view
+    /// sets it, thumbnails don't), and its bitmaps.
+    pub grid: Option<(f64, f64)>,
+    grid_paint: grid::Grid,
+    /// How many elements the last paint showed (none with some there:
+    /// upstream's `scrolledOutside`).
+    pub shown: usize,
 }
 
 /// The paint order of the last scene state, and what it was built from:
@@ -318,7 +327,8 @@ impl Painter {
         let prof = profiling().then(web_time::Instant::now);
         let thumb = self.thumb;
         let opts = RenderOpts { frame_name: !self.screen_frame_names, ..RenderOpts::default() };
-        let Painter { cache, data_images, live, sources, trash, use_vello, order, cropping, preview, .. } = self;
+        let grid_lines = self.grid.map(|g| grid::lines(g, view, clip, window.scale_factor()));
+        let Painter { cache, data_images, live, sources, trash, use_vello, order, cropping, preview, grid_paint, .. } = self;
         let crop_preview = cropping.as_deref().and_then(|id| scene.get_non_deleted_element(id)).and_then(|e| crop_preview(e, scene, &*m));
         for im in trash.drain(..) { let _ = window.drop_image(im); }
         // forget deleted elements' caches now and then
@@ -394,6 +404,7 @@ impl Painter {
                 if c.display.is_some() && inside(&c.bounds) { shown.push((e, fade)); }
             }
         }
+        self.shown = shown.len();
         *use_vello = match backend() {
             Backend::Gpui => false,
             Backend::Vello => true,
@@ -402,12 +413,13 @@ impl Painter {
         };
             if *use_vello {
             let t_shown = prof.map(|t| t.elapsed().as_secs_f64() * 1e3);
-            self.paint_vello(scene, &shown, crop_preview.as_ref(), files, canvas, dim, view, clip, window);
+            self.paint_vello(scene, &shown, crop_preview.as_ref(), grid_lines.as_deref(), files, canvas, dim, view, clip, window);
             if self.sources.busy() { window.request_animation_frame(); }
             if let Some(t) = prof { eprintln!("prof vello {} shown (list {:.2}), {:.2} ms", shown.len(), t_shown.unwrap_or(0.), t.elapsed().as_secs_f64() * 1e3); }
             return;
         }
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            if let Some(gl) = &grid_lines { grid_paint.paint(gl, clip, window); }
             for (e, fade) in &shown {
                 let Some(c) = cache.get_mut(&e.id) else { continue };
                 settle(c);
@@ -430,13 +442,14 @@ impl Painter {
 
     /// The vello frame for `shown` (re-shown as is while nothing changed).
     #[allow(clippy::too_many_arguments)]
-    fn paint_vello(&mut self, scene: &Scene, shown: &[(&Element, f32)], crop_preview: Option<&ElementDisplay>, files: &BTreeMap<String, FileData>, canvas: Hsla, dim: &FxHashMap<String, f32>, view: View, clip: Bounds<Pixels>, window: &mut Window) {
+    fn paint_vello(&mut self, scene: &Scene, shown: &[(&Element, f32)], crop_preview: Option<&ElementDisplay>, grid_lines: Option<&[super::grid::GridLine]>, files: &BTreeMap<String, FileData>, canvas: Hsla, dim: &FxHashMap<String, f32>, view: View, clip: Bounds<Pixels>, window: &mut Window) {
         use std::hash::{Hash, Hasher};
         let sf = window.scale_factor();
         let (w, h) = ((f32::from(clip.size.width) * sf).round().clamp(1., 8192.) as u16, (f32::from(clip.size.height) * sf).round().clamp(1., 8192.) as u16);
         let mut k = rustc_hash::FxHasher::default();
         (scene.scene_nonce(), self.version, files.len(), w, h, view.zoom.to_bits(), f32::from(view.origin.x - clip.origin.x).to_bits(), f32::from(view.origin.y - clip.origin.y).to_bits()).hash(&mut k);
         (canvas.h.to_bits(), canvas.s.to_bits(), canvas.l.to_bits(), crate::theme::dark()).hash(&mut k);
+        self.grid.map(|(a, b)| (a.to_bits(), b.to_bits())).hash(&mut k);
         for (id, f) in dim { (id, f.to_bits()).hash(&mut k); }
         crop_preview.map(|p| (&p.id, p.origin[0].to_bits(), p.origin[1].to_bits(), p.angle.to_bits())).hash(&mut k);
         self.sources.progress().hash(&mut k);
@@ -447,6 +460,7 @@ impl Painter {
             let o = view.origin - clip.origin;
             let t = vello_cpu::kurbo::Affine::scale(sf as f64) * vello_cpu::kurbo::Affine::translate((f32::from(o.x) as f64, f32::from(o.y) as f64)) * vello_cpu::kurbo::Affine::scale(view.zoom as f64);
             v.begin(w, h, canvas, t, view.zoom as f64);
+            if let Some(gl) = grid_lines { self.grid_paint.paint_vello(gl, v.ctx(), sf as f64); }
             let sources = &mut self.sources;
             let mut src = |img: &ImageItem, need: f64, have: Option<u32>| match img.file_id.as_deref().and_then(|id| files.get(id)) { Some(fd) => sources.take(fd, need, have), None => Take::Same };
             for (e, fade) in shown {

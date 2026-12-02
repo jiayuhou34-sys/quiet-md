@@ -128,6 +128,13 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
             a.is_binding_enabled = a.binding_preference;
             ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
         }
+        BoardAction::ToggleShowHints => {
+            let mut a = app.clone();
+            a.show_hints = !a.show_hints;
+            // boards opened later in this run start with it as left
+            super::SHOW_HINTS.store(a.show_hints, std::sync::atomic::Ordering::Relaxed);
+            ActionResult::new(None, Some(a), CaptureUpdateAction::Never)
+        }
         BoardAction::ToggleMidpointSnapping => {
             let mut a = app.clone();
             a.is_midpoint_snapping_enabled = !a.is_midpoint_snapping_enabled;
