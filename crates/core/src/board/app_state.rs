@@ -9,7 +9,7 @@
 //! - collaboration (`collaborators`, `userToFollow`), dialogs and menus
 //!   (`openDialog`, `openMenu`, `openPopup`, `openSidebar`, `contextMenu`,
 //!   `defaultSidebarDockedPreference`, `showHyperlinkPopup`), `toast`,
-//!   `errorMessage`, `isLoading`, `showWelcomeScreen`, `showHints`, stats,
+//!   `errorMessage`, `isLoading`, `showWelcomeScreen`, stats,
 //!   the export dialog (`exportBackground`, `exportScale`, `exportEmbedScene`,
 //!   `exportWithDarkMode`, `fileHandle`), library, search (`searchMatches`),
 //!   `colorTopPicks` / `fontTopPicks`, `zenModeEnabled`, `viewModeEnabled`,
@@ -163,6 +163,11 @@ pub struct AppState {
     // scene
     pub view_background_color: String,
     pub name: Option<String>,
+    // preferences
+    /// `showHints`: the hint line under the tool bar and the hints by the
+    /// cursor. Off by default (upstream: on; the user's call, see
+    /// docs/design/board-parity.md §六).
+    pub show_hints: bool,
 }
 
 impl Default for AppState {
@@ -215,6 +220,7 @@ impl Default for AppState {
             bind_mode: BindMode::Orbit,
             view_background_color: COLOR_WHITE.into(),
             name: None,
+            show_hints: false,
         }
     }
 }
@@ -283,6 +289,7 @@ pub const APP_STATE_STORAGE_CONF: &[(&str, StorageConf)] = &[
     ("bindMode", conf(true, false, false, false)),
     ("viewBackgroundColor", conf(true, true, true, true)),
     ("name", conf(true, false, false, true)),
+    ("showHints", conf(true, false, false, false)),
 ];
 
 pub fn storage_conf(key: &str) -> Option<StorageConf> { APP_STATE_STORAGE_CONF.iter().find(|(k, _)| *k == key).map(|(_, c)| *c) }
