@@ -38,7 +38,7 @@ pub use card::{Card, Item, Separator};
 #[allow(unused_imports)]
 pub use toast::{Toast, ToastTone};
 #[allow(unused_imports)]
-pub use control::{Checkbox, Radio, Segment, Segmented, Slider, Swatch, Switch};
+pub use control::{Checkbox, Progress, Radio, Segment, Segmented, Slider, Swatch, Switch};
 #[allow(unused_imports)]
 pub use dialog::{Dialog, DialogFocus, scrim};
 #[allow(unused_imports)]
@@ -46,7 +46,7 @@ pub use field::{Field, FieldSize, Label, Textarea};
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
 pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area};
-pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, ToggleSize, Toolbar};
+pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, ToggleGroup, ToggleSize, Toolbar};
 
 use crate::theme::{dark, rgbaf};
 use gpui::{BoxShadow, Hsla, point, px, rgb};

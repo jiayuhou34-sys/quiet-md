@@ -57,14 +57,16 @@ pub enum BoardEvent {
     Close,
     /// The elements changed (a committed step): save.
     Changed,
-    /// A note for the user (the window's toast).
-    Toast(String),
+    /// A note for the user (the window's toast; upstream's `appState.toast`, and
+    /// `errorMessage` as an error).
+    Toast(crate::design::ToastTone, String),
 }
 
 /// Room the chrome takes from the canvas edges when fitting (screen px):
 /// upstream `viewport.getOffsets()` measures the `data-viewport-ui` toolbar
-/// (its bottom: ours at 8 + 44, upstream 16 + 44) and adds 24 on every side.
-pub(crate) const FIT_OFFSETS: viewport::Offsets = viewport::Offsets { top: chrome::style::TOP_PADDING as f64 + 44. + 24., right: 24., bottom: 24., left: 24. };
+/// (its bottom: ours `TOP_PADDING` + `TOOLBAR_H`, upstream 16 + 44) and adds
+/// 24 on every side.
+pub(crate) const FIT_OFFSETS: viewport::Offsets = viewport::Offsets { top: (chrome::style::TOP_PADDING + crate::design::toolbar::TOOLBAR_H) as f64 + 24., right: 24., bottom: 24., left: 24. };
 
 /// Elbow routing (core's default) plus arrow labels laid out with our
 /// measurer: the hooks every core call that moves arrows gets.
@@ -92,6 +94,7 @@ pub struct BoardView {
     pub(crate) history: History,
     pub(crate) m: Rc<GpuiMeasure>,
     pub(crate) painter: Rc<RefCell<render::Painter>>,
+    /// The canvas's keys; a tab stop, so Tab goes on from it into the chrome (painted after it).
     pub(crate) focus: FocusHandle,
     /// The canvas in window coordinates, from the last layout.
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -185,7 +188,7 @@ impl BoardView {
         let bd = Arc::unwrap_or_clone(board);
         let mut v = BoardView {
             scene: Scene::new(bd.elements), files: bd.files, app, height: bd.height, store: Store::new(), history: History::new(),
-            m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle(), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
+            m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle().tab_stop(true), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
             linear: None, multi: None, suggested: None, snap_lines: vec![], text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), chrome: None, font_hint: None, chrome_quiet: Cell::new(false),
@@ -320,8 +323,15 @@ impl BoardView {
     pub fn set_help_open(&mut self, open: bool, cx: &mut Context<Self>) { if self.help != open { self.help = open; cx.notify(); } }
 
     /// `setActiveTool`: other tools than selection / lasso clear the
-    /// selection; the image tool asks for files and goes back.
+    /// selection; the image tool asks for files and goes back. The keys go
+    /// to the board.
     pub fn set_tool(&mut self, t: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_tool(t, window, cx);
+        self.focus(window, cx);
+    }
+
+    /// `set_tool` from the tool bar's keyboard: the keys stay on the bar.
+    pub fn pick_tool(&mut self, t: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_pending(window, cx);
         let ty = tool_type(t);
         let toggle = matches!(ty, ToolType::Hand | ToolType::Eraser);
@@ -340,7 +350,6 @@ impl BoardView {
         if ty == ToolType::FreeDraw { self.store.schedule_capture(); }
         self.commit(None, cx);
         if ty == ToolType::Image { tools::image::pick_images(self, window, cx); }
-        self.focus(window, cx);
     }
 
     /// `run`: one user action (toolbar, panel, menu or shortcut).

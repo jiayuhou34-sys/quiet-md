@@ -26,12 +26,17 @@ actions!(board, [
 ]);
 
 pub fn bind_keys(cx: &mut App) {
-    let c = Some("Board && !TextField");
+    // the chrome's keyboard menus and dialogs keep their keys (Esc, ↩, the arrows, letters); a
+    // focused control in the chrome (a tool, an option, a colour, the opacity) its ↩, Esc and
+    // arrows (`nav`), an open colour picker its ⇧1–5 (`pick`)
+    let c = Some("Board && !TextField && !Menu && !Dialog");
+    let nav = Some("Board && !TextField && !Menu && !Dialog && !Button && !Slider && !ColorPicker && !IconPicker");
+    let pick = Some("Board && !TextField && !Menu && !Dialog && !ColorPicker");
     // Written for the Mac; `shortcuts::pc_binding` turns cmd into ctrl elsewhere.
     cx.bind_keys([
-        KeyBinding::new("escape", Escape, c),
-        KeyBinding::new("enter", Enter, c),
-        KeyBinding::new("cmd-enter", Enter, c),
+        KeyBinding::new("escape", Escape, nav),
+        KeyBinding::new("enter", Enter, nav),
+        KeyBinding::new("cmd-enter", Enter, nav),
         KeyBinding::new("cmd-z", Undo, c),
         KeyBinding::new("cmd-shift-z", Redo, c),
         KeyBinding::new("cmd-y", Redo, c),
@@ -62,13 +67,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd--", ZoomOut, c),
         KeyBinding::new("shift--", ZoomOut, c),
         KeyBinding::new("cmd-0", ResetZoom, c),
-        KeyBinding::new("shift-0", ResetZoom, c),
-        KeyBinding::new("shift-1", ZoomToFit, c),
-        KeyBinding::new("shift-!", ZoomToFit, c),
-        KeyBinding::new("shift-2", ZoomToSelection, c),
-        KeyBinding::new("shift-@", ZoomToSelection, c),
-        KeyBinding::new("shift-3", ZoomToFitSelection, c),
-        KeyBinding::new("shift-#", ZoomToFitSelection, c),
+        KeyBinding::new("shift-0", ResetZoom, pick),
+        KeyBinding::new("shift-1", ZoomToFit, pick),
+        KeyBinding::new("shift-!", ZoomToFit, pick),
+        KeyBinding::new("shift-2", ZoomToSelection, pick),
+        KeyBinding::new("shift-@", ZoomToSelection, pick),
+        KeyBinding::new("shift-3", ZoomToFitSelection, pick),
+        KeyBinding::new("shift-#", ZoomToFitSelection, pick),
         KeyBinding::new("shift-alt-c", CopyAsPng, c),
         KeyBinding::new("alt-h", DistributeH, c),
         KeyBinding::new("alt-v", DistributeV, c),
@@ -86,14 +91,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift->", FontBigger, c),
         KeyBinding::new("cmd-shift-,", FontSmaller, c),
         KeyBinding::new("cmd-shift-<", FontSmaller, c),
-        KeyBinding::new("left", NudgeLeft, c),
-        KeyBinding::new("right", NudgeRight, c),
-        KeyBinding::new("up", NudgeUp, c),
-        KeyBinding::new("down", NudgeDown, c),
-        KeyBinding::new("shift-left", NudgeLeftBig, c),
-        KeyBinding::new("shift-right", NudgeRightBig, c),
-        KeyBinding::new("shift-up", NudgeUpBig, c),
-        KeyBinding::new("shift-down", NudgeDownBig, c),
+        KeyBinding::new("left", NudgeLeft, nav),
+        KeyBinding::new("right", NudgeRight, nav),
+        KeyBinding::new("up", NudgeUp, nav),
+        KeyBinding::new("down", NudgeDown, nav),
+        KeyBinding::new("shift-left", NudgeLeftBig, nav),
+        KeyBinding::new("shift-right", NudgeRightBig, nav),
+        KeyBinding::new("shift-up", NudgeUpBig, nav),
+        KeyBinding::new("shift-down", NudgeDownBig, nav),
         KeyBinding::new("cmd-left", FlowLeft, c),
         KeyBinding::new("cmd-right", FlowRight, c),
         KeyBinding::new("cmd-up", FlowUp, c),
@@ -185,15 +190,16 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
 }
 
 /// Tool keys (`findShapeByKey`) and Q (tool lock), with no modifiers but
-/// Shift for digits' symbols, on the board itself.
+/// Shift for digits' symbols, on the board itself or one of its chrome's
+/// buttons and sliders (upstream's keys are the document's; not while a text
+/// field, a menu, a dialog or a picker has them).
 fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
-    if !me.focus.is_focused(window) || me.text.is_some() { return; }
+    let chrome = || !window.context_stack().iter().any(|c| ["TextField", "Menu", "Dialog", "ColorPicker", "IconPicker"].iter().any(|k| c.contains(k)));
+    if !(me.focus.is_focused(window) || chrome()) || me.text.is_some() { return; }
     if super::chrome::color_picker::hotkey(me, ev, window, cx) { cx.stop_propagation(); return; }
     let m = &ev.keystroke.modifiers;
     let key = ev.keystroke.key.as_str();
     let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
-    // `IconPicker`: an open arrowhead picker takes its letters and Tab
-    if !m.platform && !m.control && !m.alt && (key == "tab" || key.len() == 1) && super::chrome::arrowhead_key(me, key, m.shift, window, cx) { cx.stop_propagation(); return; }
     // `onKeyDown`: ⌘⌫ asks to reset the canvas; G / S open the background /
     // stroke picker and ⇧F the font list, for the selection or the tool
     if cmd && !m.alt && matches!(key, "backspace" | "delete") { super::chrome::set_pop(Some(super::chrome::Pop::ClearCanvas), cx); cx.stop_propagation(); return; }
@@ -271,10 +277,9 @@ fn escape(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     me.close(window, cx);
 }
 
-/// Enter: close an open arrowhead picker; edit the selected text or label,
+/// Enter: edit the selected text or label,
 /// open the line editor (⌘ for arrows), rename a frame.
 fn enter(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) {
-    if super::chrome::arrowhead_key(me, "enter", false, window, cx) { return; }
     if me.multi.is_some() { super::tools::linear::finalize(me, cx); return; }
     if super::tools::crop::finish(me, cx) { return; }
     let sel: Vec<_> = me.selected_elements().into_iter().cloned().collect();
@@ -317,11 +322,8 @@ pub fn key_up(me: &mut BoardView, ev: &KeyUpEvent, cx: &mut Context<BoardView>) 
 }
 
 /// Arrow keys: move the selection one pixel (Shift: 5), or a grid step; the
-/// step isn't an undo step yet (`key_up` makes it one). With an arrowhead
-/// picker open they move in it instead.
-fn nudge(me: &mut BoardView, dir: [f64; 2], big: bool, window: &mut Window, cx: &mut Context<BoardView>) {
-    let key = match dir { [x, _] if x < 0. => "left", [x, _] if x > 0. => "right", [_, y] if y < 0. => "up", _ => "down" };
-    if !big && super::chrome::arrowhead_key(me, key, false, window, cx) { return; }
+/// step isn't an undo step yet (`key_up` makes it one).
+fn nudge(me: &mut BoardView, dir: [f64; 2], big: bool, _: &mut Window, cx: &mut Context<BoardView>) {
     let grid = me.app.grid_mode_enabled.then_some(me.app.grid_size);
     let step = match grid { Some(g) => if big { ELEMENT_TRANSLATE_AMOUNT } else { g }, None => if big { ELEMENT_SHIFT_TRANSLATE_AMOUNT } else { ELEMENT_TRANSLATE_AMOUNT } };
     let (dx, dy) = (dir[0] * step, dir[1] * step);
