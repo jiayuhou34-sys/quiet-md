@@ -491,8 +491,9 @@ fn picker(id: &'static str, p: Pop, current: Option<&str>, action: fn(String) ->
     // the canvas background has no palette (`palette={null}`): just the hex
     let palette = p != Pop::CanvasBackground;
     // `TopPicksTip`: how to pin, and the way back while pinned
-    let tip = pins.map(|(slot, pinned)| div().flex().flex_wrap().items_center().gap_x(px(4.)).text_size(px(design::geo().text_xs)).text_color(design::color::muted_foreground())
-        .child(tr("提示：把任意颜色拖到常用颜色上即可固定", "Tip: drag any color onto your top picks to pin it"))
+    // (the tip in a box of its own, so it wraps within the picker's width)
+    let tip = pins.map(|(slot, pinned)| div().w_full().flex().flex_wrap().items_center().gap_x(px(4.)).text_size(px(design::geo().text_xs)).text_color(design::color::muted_foreground())
+        .child(div().min_w_0().max_w_full().child(tr("提示：把任意颜色拖到常用颜色上即可固定", "Tip: drag any color onto your top picks to pin it")))
         .when(pinned, |d| d.child("·").child(design::Button::link((id, 960usize)).sized(design::ButtonSize::Xs).label(tr("重置", "Reset")).ex_tip(tr("恢复默认常用颜色", "Reset to default top picks"), None)
             .on_click(cx.listener(move |_, _, _, cx| pin(slot, None, cx))))));
     let content = super::panel((id, 999usize)).padded().gap(px(12.)).w(px(5. * 28. + 4. * 4. + 2. * design::geo().popover_pad))
