@@ -55,4 +55,12 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
     let dropper = me.eye_dropper.as_ref().map_or("-".into(), |d| format!("{:?}/{}", d.stroke, crate::board::eye_dropper::to_apply(d.shown)));
     eprintln!("devtools: board-state {label}+p8 laser={} laser_frames={} trails={} dropper={dropper} cur_bg={} cur_stroke={} undo={} bgs=[{}]",
         me.laser.is_active(), crate::board::tools::laser::FRAMES_ASKED.load(std::sync::atomic::Ordering::Relaxed), me.laser_paths.len(), a.current_item_background_color, a.current_item_stroke_color, me.history.undo_stack.len(), bgs.join(" "));
+    // paste as chart, Mermaid (board-parity P12): each arrow's bound ends' types, each element's groups
+    let ty_of = |id: Option<&str>| id.and_then(|i| me.scene.get_element(i)).map_or("-".to_string(), |e| format!("{:?}", e.ty()));
+    let bound: Vec<String> = me.scene.non_deleted_elements().filter(|e| e.is_arrow()).map(|e| {
+        let l = e.linear().unwrap();
+        format!("{}>{}", ty_of(l.start_binding.as_ref().map(|b| b.element_id.as_str())), ty_of(l.end_binding.as_ref().map(|b| b.element_id.as_str())))
+    }).collect();
+    let groups: std::collections::BTreeSet<&str> = me.scene.non_deleted_elements().flat_map(|e| e.group_ids.iter().map(String::as_str)).collect();
+    eprintln!("devtools: board-state {label}+p12 {} {} bound=[{}] groups={}", crate::board::chrome::charts::state(me), crate::board::chrome::mermaid::state(me), bound.join(" "), groups.len());
 }

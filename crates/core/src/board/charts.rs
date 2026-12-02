@@ -30,6 +30,9 @@ pub struct Spreadsheet { pub title: Option<String>, pub labels: Option<Vec<Strin
 /// `ChartType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChartType { Bar, Line, Radar }
+impl ChartType {
+    pub fn as_str(self) -> &'static str { match self { ChartType::Bar => "bar", ChartType::Line => "line", ChartType::Radar => "radar" } }
+}
 /// The dialog's order (`PasteChartDialog`).
 pub const CHART_TYPES: [ChartType; 3] = [ChartType::Bar, ChartType::Line, ChartType::Radar];
 
