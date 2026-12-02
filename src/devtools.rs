@@ -24,7 +24,7 @@
 //!   url <quietmd://…> | url @<file> (a link handed over as `quiet open` hands one, or the one in that file; logs the block selected after it) |
 //!   origin board | origin window (the points of the mouse and file steps after it count from the open
 //!   画板's top-left corner, or again from the window's; no board open ends the run with exit code 3)
-//!   board-state <label> (logs the open 画板's tool, viewport, selection, line editor and menu) |
+//!   board-state <label> (logs the open 画板's tool, viewport, selection, line editor and menu, and its canvas aids) |
 //!   filedrag x y <path>[|<path>...] / filedrop x y / fileleave (files dragged in from the Finder) |
 //!   downat / dragat / upat / moveat <name> [fx fy] (down, dragto, up or move at `fx fy` of a tracked
 //!   control's or sidebar row's size from its top-left; default its middle)
