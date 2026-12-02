@@ -94,6 +94,20 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::SelectAllInFrame => action_select_all_elements_in_frame(&els, &app),
         BoardAction::TextAutoResize => action_text_auto_resize(&els, &app, None, &*m, &hooks),
         BoardAction::UnbindText | BoardAction::BindText | BoardAction::WrapTextInContainer => { bound_text(me, a, cx); return; }
+        BoardAction::ToggleWrap => {
+            let mut mem = std::mem::take(&mut me.wrap);
+            let r = action_toggle_wrap(&els, &app, &mut mem, &*m, &hooks);
+            me.wrap = mem;
+            r
+        }
+        BoardAction::SwitchShape(to, back) => {
+            let Some(open) = &me.convert else { return };
+            let t = get_conversion_type_from_elements(&me.selected_elements());
+            let r = convert_element_types(&els, &app, t, to, back, &open.cache, &*m, &hooks);
+            // the converted line gets a new editor (its points changed)
+            me.linear = None;
+            r
+        }
         BoardAction::FillStyle(f) => action_change_fill_style(&els, &app, f),
         BoardAction::StrokeWidth(w) => action_change_stroke_width(&els, &app, if w <= 1. { StrokeWidthKey::Thin } else if w <= 2. { StrokeWidthKey::Medium } else { StrokeWidthKey::Bold }),
         BoardAction::StrokeStyle(s) => action_change_stroke_style(&els, &app, s),

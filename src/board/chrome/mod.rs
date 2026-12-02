@@ -27,6 +27,7 @@ pub(crate) mod color_picker;
 pub mod colors;
 mod context_menu;
 mod controls;
+pub(crate) mod convert;
 mod help;
 pub(crate) mod hints;
 mod menu;
@@ -138,8 +139,8 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
 pub(crate) fn devtools_state(board: &Entity<BoardView>, window: &Window, cx: &App) -> String {
     let b = board.read(cx);
     let keys = if b.focus.is_focused(window) { "board".to_string() } else { window.context_stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(">") };
-    format!("tool={:?} pop={:?} help={} menu={} opacity={} stroke={} background={} ring={} keys={keys}", b.tool(), pop_of(board.entity_id()), b.help_open(), b.context_menu().is_some(),
-        b.app.current_item_opacity, b.app.current_item_stroke_color, b.app.current_item_background_color, design::focus::visible())
+    format!("tool={:?} pop={:?} help={} menu={} opacity={} stroke={} background={} ring={} convert={} keys={keys}", b.tool(), pop_of(board.entity_id()), b.help_open(), b.context_menu().is_some(),
+        b.app.current_item_opacity, b.app.current_item_stroke_color, b.app.current_item_background_color, design::focus::visible(), b.convert.is_some())
 }
 
 /// Presses on the chrome don't reach the canvas.

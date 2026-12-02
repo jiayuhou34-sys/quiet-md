@@ -240,6 +240,8 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     me.pointer = ev.position;
     me.menu = None;
     me.help = false;
+    // a press closes the shape-switch popup (`handleCanvasPointerDown`)
+    me.convert = None;
     me.snap_lines.clear();
     // a click outside the text being edited submits it (the editor's own
     // clicks stop at its element)
@@ -292,6 +294,7 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
 /// opens the menu on release).
 fn right_down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.focus(window, cx);
+    me.convert = None;
     super::chrome::hints::hide(me);
     me.pointer = ev.position;
     me.finish_pending(window, cx);
