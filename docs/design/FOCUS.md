@@ -11,11 +11,12 @@
 ## Tab 顺序
 
 - 窗口根（`focus::root`）接住没人用的 Tab / ⇧Tab，按绘制顺序走：侧栏、顶栏、正文。编辑器自己用 Tab（缩进），表格用 Tab 在单元格之间走，带 `tab_events` 的输入框自己处理；这些地方的 Tab 不会被拿走。
-- 进 Tab 顺序的：`Button`（不含禁用的）、`TextField`、编辑器本身、`focus::focusable` 包起来的可点区域（设置页的开关 `settings::switch`、确认框的「不再提示」、侧栏底部的「设置」、文档顶栏和文件夹页的面包屑及其「…」、组件库的复选框和开关）、`Segment`。键盘菜单里的行只用方向键走，不在 Tab 顺序里。
+- 进 Tab 顺序的：`Button`、`Toggle`、`Swatch`（都不含禁用的）、`TextField`、编辑器本身、`focus::focusable` 包起来的可点区域（设置页的开关 `settings::switch`、确认框的「不再提示」、侧栏底部的「设置」、文档顶栏和文件夹页的面包屑及其「…」、组件库的复选框和开关）、`Segment`。键盘菜单里的行只用方向键走，不在 Tab 顺序里。
 - 选择框的触发框（`Field::select`）是控件：Tab 能到，↩ / 空格打开。设置页的下拉（主题、界面语言、偏好、字体）打开后焦点留在触发框上，↑ ↓ 由窗口的处理选行（主题边选边预览），↩ 选中并关上，Esc 关上，焦点都还在触发框。
 - 外层的按键处理用掉了 ↩ / 空格（下拉里选中了一行）时调 `focus::eat_key_up`：同一下松键不再点到焦点所在的控件（GPUI 的键盘点击在松键时触发，否则刚关上的下拉又被点开）。
 - 外面有裁剪（`overflow_hidden`）的一排控件，裁剪框四周各让出 `focus::RING_W` 再用负外边距收回，位置不变、焦点环不被切（面包屑）。
 - 只负责画的控件（`Switch`、`Checkbox`、`Radio`）由调用方接点击的那一层拿焦点：用 `focus::focusable(div().id(…)…, 圆角)` 包起来，↩ / 空格就是点它，焦点环画在这一层外面。
+- 一组单选（`ToggleGroup`，照 Radix 的 RovingFocusGroup）只占一个 Tab 停靠点：按下的那个，没有就第一个。← → ↑ ↓ 在组内绕圈走，Home / End 到两头，↩ / 空格按下；`on_move` 的组（RadioGroup，画板工具栏）方向键走到哪个就选哪个。焦点句柄由组持有（`focus::control_with`）。
 
 ## 一组一个停靠点（`focus::Roving`）
 
