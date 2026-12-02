@@ -428,7 +428,7 @@ fn font_picker(me: &BoardView, current: Option<u32>, window: &mut Window, cx: &m
         // the search: a small `Field` with the search icon, as the app's own font menu (settings.rs)
         let search = design::Field::new("board-font-search").sized(design::FieldSize::Sm).focused(field.read(cx).focus_handle(cx).is_focused(window))
             .child(design::icon("search", 14., muted)).child(div().flex_1().min_w_0().child(field));
-        let content = panel("board-font-list").menu().w(px(design::menu_w::SM)).child(search).child(list.pt(px(design::menu::PAD)))
+        let content = panel("board-font-list").menu().w(px(design::menu_w::SM)).child(div().p(px(design::menu::PAD)).child(search)).child(list)
             // `onPointerLeave`: the preview goes
             .on_hover(cx.listener(|me, h: &bool, _, cx| if !*h {
                 FONT_LIST.with(|m| if let Some(l) = m.borrow_mut().get_mut(&cx.entity_id()) { l.hovered = None; });
