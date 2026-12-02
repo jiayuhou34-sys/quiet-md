@@ -229,6 +229,7 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
             // the arrow tool again: the next arrow type (sharp → round → elbow)
             me.app.current_item_arrow_type = me.app.current_item_arrow_type.next();
             me.commit(None, cx);
+            super::chrome::hints::arrow_type_cycled(me, cx);
         } else if t == Tool::Selection {
             // V / 1: whichever selection tool is preferred
             me.set_tool(super::tool_of(me.app.preferred_selection_tool.ty), window, cx);
@@ -237,6 +238,8 @@ fn key_down(me: &mut BoardView, ev: &KeyDownEvent, window: &mut Window, cx: &mut
             me.set_tool(back, window, cx);
         } else {
             me.set_tool(t, window, cx);
+            // `cursorHints.onToolShortcut`
+            if matches!(t, Tool::Arrow | Tool::Line) { super::chrome::hints::tool_shortcut(me, t == Tool::Line, key.chars().all(|c| c.is_ascii_digit()), cx); }
         }
         cx.stop_propagation();
     }

@@ -35,12 +35,19 @@ pub enum Gesture {
     Eraser(tools::eraser::EraserGesture),
     /// A new free text being dragged out to a width.
     Text(tools::text::TextDrag),
+    /// A scroll bar being dragged (`handleDraggingScrollBar`): which one,
+    /// and the pointer at the last move.
+    ScrollBar { horizontal: bool, last: Point<Pixels> },
 }
 
 /// CSS `move` (`CURSOR_TYPE.MOVE`, vendor patch 0094). The eraser's round
 /// cursor (`applyEraser`, a drawn image) has no GPUI counterpart: it stays the
 /// crosshair the other drawing tools show.
 pub(crate) const MOVE: CursorStyle = CursorStyle::Move;
+
+/// Whether the canvas has scroll bars (upstream's `renderScrollbars`
+/// prop, off on excalidraw.com: ours shows them).
+pub(crate) const SCROLL_BARS: bool = true;
 
 /// `SECONDARY_BUTTON_PAN_THRESHOLD` (px).
 const RIGHT_PAN_THRESHOLD: f32 = 5.;
@@ -79,6 +86,8 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
                 let pending = v.flowchart.pending_nodes.clone().filter(|n| !n.is_empty());
                 for n in pending.iter().flatten() { faded.insert(n.id.clone(), (super::consts::ELEMENT_READY_TO_ERASE_OPACITY / 100.) as f32); }
                 painter.borrow_mut().cropping = v.app.cropping_element_id.clone();
+                // the grid when on (`renderGrid: isGridModeEnabled`)
+                painter.borrow_mut().grid = v.app.grid_mode_enabled.then_some((v.app.grid_size, v.app.grid_step));
                 (std::mem::take(&mut v.scene), std::mem::take(&mut v.files), faded, v.view(), bg, pending)
             });
             match pending {
@@ -89,7 +98,14 @@ pub fn canvas_element(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoE
                 }
                 None => painter.borrow_mut().paint_scene(&scene, &files, bg, &faded, view, b, window, cx),
             }
-            e.update(cx, |v, _| { v.scene = scene; v.files = files; });
+            let shown = painter.borrow().shown;
+            e.update(cx, |v, cx| {
+                v.scene = scene;
+                v.files = files;
+                // `scrolledOutside`: elements, none on screen (not while a text is edited)
+                let outside = shown == 0 && v.scene.non_deleted_len() > 0 && v.text.is_none();
+                if outside != v.scrolled_outside { v.scrolled_outside = outside; cx.notify(); }
+            });
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| overlay.paint(window));
         },
     )
@@ -102,6 +118,7 @@ pub fn cursor(me: &BoardView) -> CursorStyle {
     match &me.gesture {
         Some(Gesture::Pan { engaged: true, .. }) => CursorStyle::ClosedHand,
         Some(Gesture::Pan { .. }) => me.hover_cursor,
+        Some(Gesture::ScrollBar { .. }) => CursorStyle::Arrow,
         Some(Gesture::Select(s)) if s.resize.is_some() => me.hover_cursor,
         Some(Gesture::Select(s)) if s.arrow_label => CursorStyle::ClosedHand,
         Some(Gesture::Select(s)) if s.dragged => MOVE,
@@ -205,6 +222,7 @@ fn pinch(me: &mut BoardView, ev: &PinchEvent, _: &mut Window, cx: &mut Context<B
 
 fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.focus(window, cx);
+    super::chrome::hints::hide(me);
     me.pointer = ev.position;
     me.menu = None;
     me.help = false;
@@ -222,6 +240,12 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
     if ev.button == MouseButton::Middle || me.space || me.app.active_tool.ty == ToolType::Hand {
         let v = me.viewport();
         me.gesture = Some(Gesture::Pan { from: ev.position, scroll: (v.scroll_x, v.scroll_y), button: ev.button, engaged: true });
+        cx.notify();
+        return;
+    }
+    // a press on a scroll bar drags it (`handleDraggingScrollBar`)
+    if me.multi.is_none() && let Some(horizontal) = me.scroll_bar_at(ev.position) {
+        me.gesture = Some(Gesture::ScrollBar { horizontal, last: ev.position });
         cx.notify();
         return;
     }
@@ -250,6 +274,7 @@ fn down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut C
 /// opens the menu on release).
 fn right_down(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<BoardView>) {
     me.focus(window, cx);
+    super::chrome::hints::hide(me);
     me.pointer = ev.position;
     me.finish_pending(window, cx);
     if me.gesture.is_some() { return; }
@@ -304,6 +329,8 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
     };
     let select = matches!(g, Gesture::Select(_));
     let p = me.scene_point(ev.position);
+    // a drag hides the unlock popup
+    me.app.active_locked_id = None;
     let g = match g {
         Gesture::Pan { from, scroll, button, engaged: false } => {
             // a right-click until the pointer travels far enough for a drag;
@@ -326,6 +353,13 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::Lasso(l) => tools::lasso::drag(me, l, p, mods, cx),
         Gesture::Eraser(e) => tools::eraser::drag(me, e, p, mods, cx),
         Gesture::Text(t) => tools::text::drag(me, t, p, mods),
+        Gesture::ScrollBar { horizontal, last } => {
+            // `handlePointerMoveOverScrollbars`
+            let d = if horizontal { f32::from(ev.position.x - last.x) } else { f32::from(ev.position.y - last.y) } as f64;
+            let next = super::scrollbars::drag_scroll_bar(me.viewport(), &me.scroll_bars(), horizontal, d);
+            me.set_viewport(next, cx);
+            Some(Gesture::ScrollBar { horizontal, last: ev.position })
+        }
     };
     if me.gesture.is_none() { me.gesture = g; }
     let quiet = select && !finished;
@@ -354,6 +388,7 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
     let Some(g) = me.gesture.take() else { return };
     let p = me.scene_point(pos);
     me.snap_lines.clear();
+    me.origin_snap_offset = None;
     me.app.frame_to_highlight = None;
     match g {
         // released without a drag: a right-click
@@ -366,6 +401,7 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
         Gesture::Lasso(l) => tools::lasso::up(me, l, cx),
         Gesture::Eraser(e) => tools::eraser::up(me, e, p, cx),
         Gesture::Text(_) => me.commit(None, cx),
+        Gesture::ScrollBar { .. } => {}
     }
     hover(me, pos, mods, window, cx);
     cx.notify();
@@ -375,6 +411,11 @@ fn finish(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, window: &mut Windo
 /// by click follows the pointer; the cursor follows what's under it.
 pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window, cx: &mut Context<BoardView>) {
     if me.gesture.as_ref().is_some_and(|g| !matches!(g, Gesture::Linear(l) if l.multi_click)) { return; }
+    // over a scroll bar: the default cursor, no hover (`isOverScrollBar`)
+    if me.multi.is_none() && me.scroll_bar_at(pos).is_some() {
+        if me.hover_cursor != CursorStyle::Arrow { me.hover_cursor = CursorStyle::Arrow; cx.notify(); }
+        return;
+    }
     let p = me.scene_point(pos);
     let cursor = match me.app.active_tool.ty {
         ToolType::Selection | ToolType::Lasso => tools::selection::hover(me, p, mods, cx),
@@ -384,10 +425,66 @@ pub fn hover(me: &mut BoardView, pos: Point<Pixels>, mods: Mods, _: &mut Window,
         ToolType::Image => CursorStyle::Arrow,
         _ => CursorStyle::Crosshair,
     };
+    origin_snap(me, p, mods, cx);
     if cursor != me.hover_cursor { me.hover_cursor = cursor; cx.notify(); }
 }
 
+/// `handleCanvasPointerMove`'s snapping without a button: a shape, frame
+/// or image tool shows where a new element would start
+/// (`getSnapLinesAtPointer`, kept in `originSnapOffset` for the press);
+/// other tools drop the lines. (The text tool's is P3's: `tools/text.rs`.)
+fn origin_snap(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<BoardView>) {
+    use super::snapping::{get_snap_lines_at_pointer, is_active_tool_non_linear_snappable};
+    let ty = me.app.active_tool.ty;
+    let (offset, lines) = if is_active_tool_non_linear_snappable(ty) && ty != ToolType::Text {
+        // (deleted elements are left out by the reference elements' filter)
+        let (o, l) = get_snap_lines_at_pointer(me.scene.elements_including_deleted(), &me.snap_ctx(false), p, mods.snap(), &me.scene);
+        (Some(o), l)
+    } else if me.snap_lines.is_empty() { return } else { (None, vec![]) };
+    if me.snap_lines != lines || (offset.is_some() && me.origin_snap_offset != offset) {
+        me.snap_lines = lines;
+        if offset.is_some() { me.origin_snap_offset = offset; }
+        cx.notify();
+    }
+}
+
 impl BoardView {
+    /// The scene's common bounds as the scroll bars take them (the cached
+    /// AABBs of `aabb`, a few px wider than upstream's `getCommonBounds`),
+    /// kept until the scene changes. None: no elements.
+    pub(crate) fn content_bounds(&self) -> Option<[f64; 4]> {
+        let key = (self.scene.change_nonce(), self.scene.elements_including_deleted().len());
+        if let Some((k, b)) = *self.content.borrow() && k == key { return b; }
+        let b = self.scene.non_deleted_elements().map(|e| self.aabb(e)).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+        *self.content.borrow_mut() = Some((key, b));
+        b
+    }
+
+    /// `getScrollBars` for the view as it is.
+    pub(crate) fn scroll_bars(&self) -> super::scrollbars::ScrollBars {
+        if !SCROLL_BARS { return Default::default(); }
+        let c = self.canvas();
+        super::scrollbars::get_scroll_bars(self.content_bounds(), c.width, c.height, self.viewport())
+    }
+
+    /// The scroll bar at a window point: Some(true) the horizontal one.
+    pub(crate) fn scroll_bar_at(&self, pos: Point<Pixels>) -> Option<bool> {
+        let o = self.bounds.get().origin;
+        let (h, v) = super::scrollbars::is_over_scroll_bars(&self.scroll_bars(), f32::from(pos.x - o.x) as f64, f32::from(pos.y - o.y) as f64);
+        if h { Some(true) } else if v { Some(false) } else { None }
+    }
+
+    /// `getScrollToContentState` (the 滚动回到内容 button): the visible
+    /// elements centered, or the one nearest the view's center when they
+    /// don't fit.
+    pub fn scroll_back_to_content(&mut self, cx: &mut Context<Self>) {
+        let els: Vec<Element> = super::utils::get_visible_elements(self.scene.elements_including_deleted()).cloned().collect();
+        let common = (!els.is_empty()).then(|| super::bounds::get_common_bounds(&els, &self.scene));
+        let (v, c) = (self.viewport(), self.canvas());
+        let (x, y) = super::viewport::get_scroll_to_content_state(common, |p| super::bounds::get_closest_element_bounds(&els, p, &self.scene), v, c);
+        self.set_viewport(Viewport { scroll_x: x, scroll_y: y, ..v }, cx);
+    }
+
     /// `getElementHitThreshold`.
     pub(crate) fn hit_threshold(&self, e: &Element) -> f64 { (e.stroke_width / 2. + 0.1).max(0.85 * (DEFAULT_COLLISION_THRESHOLD / self.app.zoom)) }
 

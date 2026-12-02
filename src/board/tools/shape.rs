@@ -68,7 +68,9 @@ pub fn drag(me: &mut BoardView, mut g: ShapeGesture, p: [f64; 2], mods: Mods, cx
     let els: Vec<_> = me.scene.non_deleted_elements().cloned().collect();
     let ctx = me.snap_ctx(false);
     g.snap.maybe_cache_reference_snap_points(&els, &[&e], &ctx, &me.scene, mods.snap(), false);
-    let snap = snap_new_element(&e, &ctx, mods.snap(), g.origin_in_grid, [gx - g.origin_in_grid[0], gy - g.origin_in_grid[1]], &me.scene, &g.snap);
+    // the start the hover snapped to (`originSnapOffset`)
+    let off = me.origin_snap_offset.unwrap_or([0., 0.]);
+    let snap = snap_new_element(&e, &ctx, mods.snap(), [g.origin_in_grid[0] + off[0], g.origin_in_grid[1] + off[1]], [gx - g.origin_in_grid[0], gy - g.origin_in_grid[1]], &me.scene, &g.snap);
     gx += snap.snap_offset[0];
     gy += snap.snap_offset[1];
     me.snap_lines = snap.snap_lines;
@@ -76,6 +78,7 @@ pub fn drag(me: &mut BoardView, mut g: ShapeGesture, p: [f64; 2], mods: Mods, cx
     let mut o = DragNewOpts::new(me.app.active_tool.ty, g.origin_in_grid, [gx, gy], me.app.zoom);
     o.maintain_aspect_ratio = if sticky { !mods.shift } else { mods.shift };
     o.resize_from_center = mods.alt;
+    o.origin_offset = me.origin_snap_offset;
     let m = me.m.clone();
     drag_new_element(&mut me.scene, &g.id, &o, &*m);
     if e.is_frame_like() {

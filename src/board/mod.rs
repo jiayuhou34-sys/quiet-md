@@ -51,6 +51,10 @@ use viewport::{Canvas, Viewport};
 
 pub use keys::bind_keys;
 
+/// 显示提示 as last chosen in this run (upstream keeps `showHints` in the
+/// browser's storage): a board opens with it. Off at launch.
+pub(crate) static SHOW_HINTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub enum BoardEvent {
     /// 退出 / Esc with nothing left to cancel: back to the document (or out
     /// of the file).
@@ -109,6 +113,9 @@ pub struct BoardView {
     pub(crate) multi: Option<String>,
     pub(crate) suggested: Option<SuggestedBinding>,
     pub(crate) snap_lines: Vec<SnapLine>,
+    /// `originSnapOffset`: where the hover snapped a new element's start to,
+    /// from the pointer (`canvas::origin_snap`).
+    pub(crate) origin_snap_offset: Option<[f64; 2]>,
     pub(crate) text: Option<text_editor::TextEditing>,
     /// The frame whose name is being edited (`editingFrame`).
     pub(crate) frame_name: Option<frame_name::FrameNameEditing>,
@@ -141,6 +148,12 @@ pub struct BoardView {
     pub(crate) aabbs: RefCell<FxHashMap<String, (i64, i64, [f64; 4])>>,
     /// `aabbs` bucketed by place, for hit tests (`canvas::HitIndex`).
     pub(crate) hits: RefCell<canvas::HitIndex>,
+    /// The scene's common bounds for the scroll bars, and the scene state
+    /// (change nonce, length) they are for (`canvas::content_bounds`).
+    pub(crate) content: RefCell<Option<((i64, usize), Option<[f64; 4]>)>>,
+    /// `scrolledOutside`: there are elements but none shows (the painter
+    /// tells after each paint); the 滚动回到内容 button shows.
+    pub(crate) scrolled_outside: bool,
     /// The chrome's view (made on the first render).
     chrome: Option<Entity<chrome::ChromeView>>,
     /// The note while the CJK handwriting font downloads (`font_hint`).
@@ -148,6 +161,9 @@ pub struct BoardView {
     /// The next notify comes from a pointer move that leaves the chrome as
     /// it was (`chrome::ChromeView`).
     pub(crate) chrome_quiet: Cell<bool>,
+    /// The hint beside the pointer, and when one last showed (`chrome::hints`).
+    pub(crate) cursor_hint: Option<chrome::hints::CursorHintShown>,
+    pub(crate) cursor_hint_at: Option<web_time::Instant>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -182,13 +198,14 @@ impl BoardView {
     pub fn new(board: Arc<Board>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = AppState::default();
         app.apply_exported(&board.app);
+        app.show_hints = SHOW_HINTS.load(std::sync::atomic::Ordering::Relaxed);
         let bd = Arc::unwrap_or_clone(board);
         let mut v = BoardView {
             scene: Scene::new(bd.elements), files: bd.files, app, height: bd.height, store: Store::new(), history: History::new(),
             m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle(), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
-            linear: None, multi: None, suggested: None, snap_lines: vec![], text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
+            linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
-            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), chrome: None, font_hint: None, chrome_quiet: Cell::new(false),
+            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -246,6 +263,7 @@ impl BoardView {
         // An outside writer may change an element without bumping its version: nothing cached by version holds.
         self.aabbs.borrow_mut().clear();
         *self.hits.borrow_mut() = canvas::HitIndex::default();
+        *self.content.borrow_mut() = None;
         self.painter.borrow_mut().clear();
         self.store.schedule_action(CaptureUpdateAction::Never);
         let _ = self.store.commit(Some(self.scene.elements_including_deleted()), Some(&self.app));
@@ -331,6 +349,7 @@ impl BoardView {
         if !matches!(ty, ToolType::Arrow | ToolType::Line) { self.suggested = None; }
         if !matches!(ty, ToolType::Selection | ToolType::Lasso) { self.set_linear(None); }
         self.snap_lines.clear();
+        self.origin_snap_offset = None;
         self.app.frame_to_highlight = None;
         self.app.active_tool = next;
         if !matches!(ty, ToolType::Selection) {
@@ -477,6 +496,7 @@ impl Render for BoardView {
         let editor = text_editor::element(self, window);
         let labels = frame_name::labels(self, window);
         let frame_name = frame_name::element(self, cx);
+        let unlock = chrome::unlock::render(self, cx);
         let me = cx.entity();
         let chrome = self.chrome.get_or_insert_with(|| cx.new(|cx| chrome::ChromeView::new(&me, cx))).clone();
         let hint = self.font_hint.get_or_insert_with(|| cx.new(font_hint::FontHint::new)).clone();
@@ -495,9 +515,12 @@ impl Render for BoardView {
             .child(canvas_el)
             // frame names (and the rename field) stay inside the board: a
             // frame scrolled off the left edge would put its name over the sidebar
-            .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(labels).children(frame_name))
+            .child(div().absolute().top_0().left_0().size_full().overflow_hidden().children(labels).children(frame_name).children(unlock))
             .children(editor)
             .child(AnyView::from(chrome).cached(StyleRefinement::default().absolute().top_0().left_0().size_full()))
+            // the hint line follows gestures the cached chrome doesn't redraw for
+            .children(chrome::hints::line(self))
+            .children(chrome::hints::cursor(self))
             .child(hint)
             .children(canvas::capture_layer(self, cx))
     }

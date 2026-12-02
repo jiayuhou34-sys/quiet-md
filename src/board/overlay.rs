@@ -30,6 +30,8 @@ use gpui::*;
 enum Prim {
     Poly { pts: Vec<Point<Pixels>>, closed: bool, stroke: Option<(Hsla, f32, Option<(f32, f32)>)>, fill: Option<Hsla> },
     Circle { c: Point<Pixels>, r: f32, fill: Option<Hsla>, stroke: Option<(Hsla, f32)> },
+    /// A rounded rectangle, its 1px stroke inside (a scroll bar).
+    RRect { b: Bounds<Pixels>, r: f32, fill: Hsla, stroke: Hsla },
 }
 
 #[derive(Default)]
@@ -78,6 +80,9 @@ impl Overlay {
                         if *closed { pb.close(); }
                         if let Ok(path) = pb.build() { window.paint_path(path, *c); }
                     }
+                }
+                Prim::RRect { b, r, fill, stroke } => {
+                    window.paint_quad(quad(*b, Corners::all(px(*r)), *fill, Edges::all(px(1.)), *stroke, BorderStyle::Solid));
                 }
                 Prim::Circle { c, r, fill, stroke } => {
                     if away(&[point(c.x - px(*r), c.y - px(*r)), point(c.x + px(*r), c.y + px(*r))]) { continue; }
@@ -323,6 +328,14 @@ pub fn build(me: &BoardView) -> Overlay {
             o.line(pts, false, c, 5., None);
         }
         _ => {}
+    }
+    // the scroll bars (`renderScrollbars`: rgba(0,0,0,0.3), a white 80% edge,
+    // themed; corners half their width)
+    let bars = me.scroll_bars();
+    let at = me.bounds.get().origin;
+    for b in [bars.horizontal, bars.vertical].into_iter().flatten() {
+        let r = Bounds::new(point(at.x + px(b.x as f32), at.y + px(b.y as f32)), size(px(b.width.max(0.) as f32), px(b.height.max(0.) as f32)));
+        o.prims.push(Prim::RRect { b: r, r: (super::scrollbars::SCROLLBAR_WIDTH / 2.) as f32, fill: themed(0, 0, 0, 0.3), stroke: themed(255, 255, 255, 0.8) });
     }
     o
 }

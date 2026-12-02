@@ -3,8 +3,9 @@
 //! `dropdownMenu/*` @ 3a317b5: the hamburger (`.main-menu-trigger`, a ghost
 //! button on a one-item `design::Toolbar`) opens a menu in the app's look
 //! (`design::Popover`, `MenuItem`: icon, text, shortcut) 4 under it. The
-//! default items we support: 帮助 and 重置画布 (with its confirm dialog) and
-//! the canvas background (`ChangeCanvasBackground`).
+//! default items we support: 帮助 and 重置画布 (with its confirm dialog),
+//! 显示提示 (`actionToggleShowHints`; upstream's sits in 偏好设置) and the
+//! canvas background (`ChangeCanvasBackground`).
 //! Differs: no open / save / export / search / socials / theme items (the
 //! app's header, above the board, has the way back and the document menu).
 
@@ -48,6 +49,8 @@ pub(crate) fn main_menu(me: &BoardView, window: &mut Window, cx: &mut Context<Bo
             // (upstream shows it on an empty canvas too)
             .child(dropdown_item("board-mm-clear", Some("bin"), tr("重置画布", "Reset the canvas"), None, false)
                 .on_click(cx.listener(|_, _, _, cx| set_pop(Some(Pop::ClearCanvas), cx))))
+            // `actionToggleShowHints`, ticked while on (P9 moves it into 偏好设置); `info` for its message-circle icon
+            .child(MenuItem::new("board-mm-hints").checked(me.app_state().show_hints).icon("info").label(tr("显示提示", "Show hints")).on_click(run(BoardAction::ToggleShowHints)))
             // `ChangeCanvasBackground`: a label over the picker, in line with the rows' text
             .child(dropdown_separator())
             .child(MenuLabel::new(tr("画布背景", "Canvas background")))

@@ -425,6 +425,10 @@ pub fn up(me: &mut BoardView, g: SelectGesture, p: [f64; 2], mods: Mods, window:
     let m = me.m.clone();
     let hooks = Hooks(&*m);
     let hit = g.hit.clone();
+    // a click (no box, no resize) on a locked element, not on the selection:
+    // its unlock popup (`activeLockedId`: the element or its outermost group)
+    let locked_click = me.app.active_tool.ty == ToolType::Selection && !g.box_select && g.resize.is_none() && !g.all_hit.iter().any(|id| me.app.selected_element_ids.contains(id));
+    me.app.active_locked_id = locked_click.then(|| me.element_at(p, false, true).filter(|e| e.locked).map(super::super::actions::active_locked_id_of)).flatten();
     // a press outside the image being cropped ends the crop editor
     let was_cropping = std::mem::replace(&mut me.app.is_cropping, false);
     if let Some(c) = me.app.cropping_element_id.clone() {

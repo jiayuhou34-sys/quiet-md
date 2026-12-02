@@ -1,6 +1,7 @@
 //! 画板的界面外壳, after Excalidraw's `LayerUI.tsx` @ 3a317b5: the main menu
-//! (top left, `MainMenu`), the tool bar (top center, `Toolbar.tsx`; no
-//! `HintViewer` line under it), the styles panel (left,
+//! (top left, `MainMenu`), the tool bar (top center, `Toolbar.tsx`; its
+//! `HintViewer` line, off unless 显示提示, is drawn by the board view:
+//! `hints`), the styles panel (left,
 //! `SelectedShapeActions`), the footer (zoom, undo / redo, help), the context
 //! menu and the help dialog. Upstream decides what each piece contains, when
 //! it shows and in what order; the looks are the app's design system
@@ -20,11 +21,14 @@ pub mod colors;
 mod context_menu;
 mod controls;
 mod help;
+pub(crate) mod hints;
 mod menu;
 mod properties;
 pub mod style;
 mod tip;
 mod toolbar;
+pub(crate) mod unlock;
+mod welcome;
 
 pub(crate) use properties::arrowhead_key;
 
@@ -93,10 +97,12 @@ pub fn render(me: &BoardView, window: &mut Window, cx: &mut Context<BoardView>) 
     let panel = properties::render(me, window, cx);
     if panel.is_none() && matches!(pop(cx), Some(Pop::Stroke | Pop::Background | Pop::StartArrowhead | Pop::EndArrowhead | Pop::Font)) { set_pop(None, cx); }
     div().absolute().top_0().left_0().size_full().font_family(crate::theme::ui_family()).text_size(px(design::geo().text)).text_color(design::color::foreground())
+        .when_some(welcome::render(me, cx), |d, w| d.child(w))
         .child(menu::main_menu(me, window, cx))
         .child(toolbar::render(me, cx))
         .when_some(panel, |d, p| d.child(p))
         .child(controls::footer(me, cx))
+        .when(me.scrolled_outside && me.text.is_none(), |d| d.child(controls::scroll_back(cx)))
         .when_some(context_menu::render(me, window, cx), |d, m| d.child(m))
         .when(me.help_open(), |d| d.child(help::render(window, cx)))
         .when(pop(cx) == Some(Pop::ClearCanvas), |d| d.child(help::clear_canvas(window, cx)))
