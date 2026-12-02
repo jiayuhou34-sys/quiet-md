@@ -10,7 +10,7 @@
 use super::*;
 use crate::board::action::{BoardAction, Layer};
 use crate::board::text::{can_bind_text, can_unbind_text, can_wrap_text_in_container};
-use crate::board::actions::{can_group, can_toggle_element_lock, can_ungroup, can_unlock_all_elements, can_wrap_selection_in_frame, is_single_frame_selected, should_lock};
+use crate::board::actions::{can_group, can_toggle_element_lock, can_ungroup, can_unlock_all_elements, can_wrap_selection_in_frame, is_single_frame_selected, should_lock, wrap_selection_removes_frame};
 use crate::board::selection::{get_selected_elements, SelectedOpts};
 use crate::settings::tr;
 use crate::design::{MenuItem, MenuSeparator, Popover};
@@ -19,7 +19,6 @@ enum Item { Sep, Row(&'static str, Option<String>, BoardAction, bool) }
 
 fn row(label: &'static str, k: Option<&str>, a: BoardAction) -> Item { Item::Row(label, k.map(shortcut), a, false) }
 
-/// `actionCopyAsPng`, `actionCopyAsSvg`.
 /// `actionCopyAsPng`, `actionCopyAsSvg`, then `copyText` when the selection
 /// (labels included) has text.
 fn pictures(text: bool) -> Vec<Item> {
@@ -59,7 +58,11 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
             v.push(row(tr("选择画框中的所有元素", "Select all elements in frame"), None, BoardAction::SelectAllInFrame));
             v.push(row(tr("分离出画框中的所有元素", "Remove all elements from frame"), None, BoardAction::RemoveFromFrame));
         }
-        if can_wrap_selection_in_frame(elements, a) { v.push(row(tr("用选中的元素创建画框", "Wrap selection in frame"), None, BoardAction::FrameFromSelection)); }
+        if can_wrap_selection_in_frame(elements, a) {
+            // all of a frame's children: the action unwraps (`labels.removeFrame`)
+            let label = if wrap_selection_removes_frame(elements, a) { tr("移除画框", "Remove frame") } else { tr("用选中的元素创建画框", "Wrap selection in frame") };
+            v.push(row(label, None, BoardAction::FrameFromSelection));
+        }
         v.push(Item::Sep);
         if a.cropping_element_id.is_none() && selected.len() == 1 && selected[0].is_image() { v.push(row(tr("裁剪图片", "Crop image"), None, BoardAction::ToggleCrop)); }
         v.push(Item::Sep);
@@ -84,7 +87,8 @@ pub(crate) fn render(me: &BoardView, _window: &mut Window, cx: &mut Context<Boar
             row(tr("水平翻转", "Flip horizontal"), Some("Shift+H"), BoardAction::FlipHorizontal),
             row(tr("垂直翻转", "Flip vertical"), Some("Shift+V"), BoardAction::FlipVertical),
             Item::Sep]);
-        if (single_linear && !editing_line) || editing_line { v.push(row(line_label, None, BoardAction::ToggleLinearEditor)); }
+        // `actionToggleLinearEditor`'s predicate: not while editing
+        if single_linear && !editing_line { v.push(row(line_label, None, BoardAction::ToggleLinearEditor)); }
         v.extend([Item::Sep, row(tr("创建副本", "Duplicate"), Some("CtrlOrCmd+D"), BoardAction::Duplicate)]);
         if can_toggle_element_lock(elements, a) { v.push(row(if lock { tr("锁定", "Lock") } else { tr("解除锁定", "Unlock") }, Some("CtrlOrCmd+Shift+L"), BoardAction::ToggleLock)); }
         v.extend([Item::Sep, row(tr("删除", "Delete"), Some("Delete"), BoardAction::Delete)]);

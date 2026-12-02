@@ -60,6 +60,11 @@ str_enum!(
 );
 str_enum!(ArrowType { Sharp = "sharp", Round = "round", Elbow = "elbow" });
 
+impl ArrowType {
+    /// `onKeyDown`: A pressed again with the arrow tool cycles sharp → round → elbow.
+    pub fn next(self) -> ArrowType { match self { ArrowType::Sharp => ArrowType::Round, ArrowType::Round => ArrowType::Elbow, ArrowType::Elbow => ArrowType::Sharp } }
+}
+
 impl StrokeWidthKey {
     /// `getStrokeWidthByKey`: freedraw strokes are drawn at half width.
     pub fn stroke_width(self, freedraw: bool) -> f64 {

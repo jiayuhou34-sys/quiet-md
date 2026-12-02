@@ -1,0 +1,85 @@
+CursorStyle::Move: the CSS move cursor (macOS _moveCursor, Windows IDC_SIZEALL, X11 move / fleur, Wayland and web move)
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index b4dae936586fbae4e1ba1767cc01c56e0fe35f74..2c07c8001b6619d0bf713b9ea78ee55637de3aa7 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -3162,6 +3162,10 @@ pub enum CursorStyle {
+     /// A cursor indicating that the operation will result in a context menu
+     /// corresponds to the CSS cursor value `context-menu`
+     ContextualMenu,
++
++    /// A cursor indicating that something can be moved in any direction
++    /// corresponds to the CSS cursor value `move`
++    Move,
+ }
+ 
+ /// A clipboard item that should be copied to the clipboard
+diff --git a/crates/gpui_linux/src/linux/platform.rs b/crates/gpui_linux/src/linux/platform.rs
+index 1c087c8fc847589701bb6287eef3ff216b3d9700..84fa19eb4445d0bab61849e03e781d4938dd4a97 100644
+--- a/crates/gpui_linux/src/linux/platform.rs
++++ b/crates/gpui_linux/src/linux/platform.rs
+@@ -1388,6 +1388,7 @@ pub(super) fn cursor_style_to_icon_names(style: CursorStyle) -> &'static [&'stat
+         CursorStyle::DragLink => &["alias"],
+         CursorStyle::DragCopy => &["copy"],
+         CursorStyle::ContextualMenu => &["context-menu"],
++        CursorStyle::Move => &["move", "fleur", "all-scroll"],
+     }
+ }
+ 
+diff --git a/crates/gpui_linux/src/linux/wayland.rs b/crates/gpui_linux/src/linux/wayland.rs
+index cbc962bcffe742c4a2f7ba84906eaf68aa3ff77d..d515e90f260ac6fb86fd2fef7645a2da6eca73fe 100644
+--- a/crates/gpui_linux/src/linux/wayland.rs
++++ b/crates/gpui_linux/src/linux/wayland.rs
+@@ -38,5 +38,6 @@ pub(super) fn to_shape(style: CursorStyle) -> Shape {
+         CursorStyle::DragLink => Shape::Alias,
+         CursorStyle::DragCopy => Shape::Copy,
+         CursorStyle::ContextualMenu => Shape::ContextMenu,
++        CursorStyle::Move => Shape::Move,
+     }
+ }
+diff --git a/crates/gpui_macos/src/window.rs b/crates/gpui_macos/src/window.rs
+index 9a0e5a62378cc22c1ebd03ae3ef69287db85af47..3c48b6e7ffc9d325f3ebb42dfa10e747b49a83f4 100644
+--- a/crates/gpui_macos/src/window.rs
++++ b/crates/gpui_macos/src/window.rs
+@@ -2769,6 +2769,8 @@ pub(crate) unsafe fn native_cursor(style: CursorStyle) -> *mut AnyObject {
+             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
+             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
+             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
++            // Undocumented, as the resize ones above (WebKit's CSS `move`)
++            CursorStyle::Move => msg_send![class!(NSCursor), _moveCursor],
+         }
+     }
+ }
+diff --git a/crates/gpui_web/src/platform.rs b/crates/gpui_web/src/platform.rs
+index 3aaf65c8a6b4e89c5fbb0049525a945dfc698168..18fdf4970f94bdabebf880a9145761be8ae1121c 100644
+--- a/crates/gpui_web/src/platform.rs
++++ b/crates/gpui_web/src/platform.rs
+@@ -601,6 +601,7 @@ impl Platform for WebPlatform {
+             CursorStyle::DragLink => "alias",
+             CursorStyle::DragCopy => "copy",
+             CursorStyle::ContextualMenu => "context-menu",
++            CursorStyle::Move => "move",
+         };
+ 
+         self.last_cursor_css.set(css_cursor);
+diff --git a/crates/gpui_windows/src/util.rs b/crates/gpui_windows/src/util.rs
+index b3badd84d104b123ab7e6cdb3129034641ead4f7..240e9f9240b0c5db249cd4ce7211394bb2d31afa 100644
+--- a/crates/gpui_windows/src/util.rs
++++ b/crates/gpui_windows/src/util.rs
+@@ -100,6 +100,7 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+     static SIZENWSE: OnceLock<SafeCursor> = OnceLock::new();
+     static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
+     static NO: OnceLock<SafeCursor> = OnceLock::new();
++    static SIZEALL: OnceLock<SafeCursor> = OnceLock::new();
+     let (lock, name) = match style {
+         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
+         CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
+@@ -115,6 +116,7 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+         CursorStyle::ResizeUpLeftDownRight => (&SIZENWSE, IDC_SIZENWSE),
+         CursorStyle::ResizeUpRightDownLeft => (&SIZENESW, IDC_SIZENESW),
+         CursorStyle::OperationNotAllowed => (&NO, IDC_NO),
++        CursorStyle::Move => (&SIZEALL, IDC_SIZEALL),
+         _ => (&ARROW, IDC_ARROW),
+     };
+     Some(

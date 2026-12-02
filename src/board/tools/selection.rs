@@ -9,7 +9,7 @@
 use super::super::BoardView;
 use super::super::app_state::ToolType;
 use super::super::bounds::get_common_bounds;
-use super::super::canvas::{Gesture, Mods, css_cursor};
+use super::super::canvas::{Gesture, MOVE, Mods, css_cursor};
 use super::super::drag::{DragState, drag_selected_elements};
 use super::super::groups::{get_selected_group_id_for_element, get_selected_group_ids, select_groups_for_selected_elements};
 use super::super::handles::{HandleType, PointerType, get_cursor_for_resizing_element, get_element_with_transform_handle_type, get_transform_handle_type_from_coords};
@@ -680,12 +680,18 @@ pub fn hover(me: &mut BoardView, p: [f64; 2], mods: Mods, cx: &mut Context<Board
             if bound_text_grabbable(me, &e, p) { return CursorStyle::OpenHand; }
         }
     }
+    // (the rotation handle: grab)
     if let Some((el, h)) = handle_at(me, p) {
         let e = el.and_then(|id| me.scene.get_element(&id).cloned());
-        if h == HandleType::Rotation { return CursorStyle::PointingHand; }
         return css_cursor(&get_cursor_for_resizing_element(e.as_ref(), Some(h)));
     }
-    if hits_selection_box(me, p) { return CursorStyle::Arrow; }
-    if me.element_at(p, false, false).is_some() { return CursorStyle::Arrow; }
+    // `handleCanvasPointerMove`: move over the selection's box or what a drag
+    // would move (not with ⌘ / Ctrl, which deep-selects; not a locked element,
+    // a bound elbow arrow, the text being edited; the lasso only with a selection)
+    if mods.ctrl_or_cmd() { return CursorStyle::Arrow; }
+    if hits_selection_box(me, p) { return MOVE; }
+    let movable = |e: &Element| !e.locked && !(e.is_elbow_arrow() && e.linear().is_some_and(|l| l.start_binding.is_some() || l.end_binding.is_some()))
+        && me.app.editing_text_element.as_deref() != Some(e.id.as_str());
+    if me.element_at(p, false, false).is_some_and(movable) && (me.app.active_tool.ty != ToolType::Lasso || !me.app.selected_element_ids.is_empty()) { return MOVE; }
     CursorStyle::Arrow
 }

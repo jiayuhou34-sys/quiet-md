@@ -1648,4 +1648,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("复制相对路径", "Göreli yolu kopyala"),
     ("已复制路径", "Yol kopyalandı"),
     ("已复制相对路径", "Göreli yol kopyalandı"),
+    ("移除画框", "Çerçeveyi kaldır"),
+    ("上下移动页面", "Sayfayı yukarı/aşağı kaydır"),
+    ("左右移动页面", "Sayfayı sola/sağa kaydır"),
+    ("压感", "Basınç"),
+    ("恒定", "Sabit"),
+    ("可变", "Değişken"),
+    ("解除多边形", "Çokgeni kır"),
+    ("样式已拷贝。", "Stiller kopyalandı."),
 ];

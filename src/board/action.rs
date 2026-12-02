@@ -5,7 +5,7 @@
 
 use super::align::{Axis, Position};
 use super::app_state::ArrowType;
-use super::types::{Arrowhead, FillStyle, StrokeStyle, TextAlign, VerticalAlign};
+use super::types::{Arrowhead, FillStyle, StrokeStyle, StrokeVariability, TextAlign, VerticalAlign};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
@@ -26,7 +26,8 @@ pub enum Tool {
 }
 
 impl Tool {
-    /// Upstream shortcuts: letter and number keys (`TOOL_TYPE` order).
+    /// Upstream shortcuts: letter and number keys (`TOOL_TYPE` order); the
+    /// pen also takes X (`TOOLS.freedraw.letterKey`, `keys::key_down`).
     pub fn shortcut(self) -> Option<(&'static str, Option<u8>)> {
         Some(match self {
             Tool::Selection => ("v", Some(1)),
@@ -115,6 +116,10 @@ pub enum BoardAction {
     VerticalAlign(VerticalAlign),
     /// Rounded (true) or sharp edges.
     Roundness(bool),
+    /// `actionTogglePolygon`: close the selected lines, or open them.
+    TogglePolygon,
+    /// `actionChangeFreedrawMode`: the pen's pressure, constant or variable.
+    FreedrawMode(StrokeVariability),
     Arrowhead(End, Option<Arrowhead>),
     ArrowType(ArrowType),
     // view
@@ -122,7 +127,10 @@ pub enum BoardAction {
     ZoomOut,
     ResetZoom,
     ZoomToFit,
+    /// `actionZoomToFitSelectionInViewport` (⇧2): no closer than 100%.
     ZoomToSelection,
+    /// `actionZoomToFitSelection` (⇧3): as close as it fits.
+    ZoomToFitSelection,
     ToggleGrid,
     ToggleSnap,
     /// `actionToggleArrowBinding`, `actionToggleMidpointSnapping`.
