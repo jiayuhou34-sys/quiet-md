@@ -2769,6 +2769,8 @@ pub(crate) unsafe fn native_cursor(style: CursorStyle) -> *mut AnyObject {
             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
+            // Undocumented, as the resize ones above (WebKit's CSS `move`)
+            CursorStyle::Move => msg_send![class!(NSCursor), _moveCursor],
         }
     }
 }
