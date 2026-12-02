@@ -9,13 +9,13 @@
 //! - collaboration (`collaborators`, `userToFollow`), dialogs and menus
 //!   (`openDialog`, `openMenu`, `openPopup`, `openSidebar`, `contextMenu`,
 //!   `defaultSidebarDockedPreference`, `showHyperlinkPopup`), `toast`,
-//!   `errorMessage`, `isLoading`, `showWelcomeScreen`, stats,
+//!   `errorMessage`, `isLoading`, `showWelcomeScreen`,
 //!   the export dialog (`exportBackground`, `exportScale`, `exportEmbedScene`,
 //!   `exportWithDarkMode`, `fileHandle`), library, search (`searchMatches`),
-//!   `colorTopPicks` / `fontTopPicks`, `zenModeEnabled`, `viewModeEnabled`,
-//!   `minimapEnabled`: GPUI chrome, not board state;
-//! - pen handling (`penMode`, `penDetected`, `lastPointerDownWith`,
-//!   `inputDevice`), `cursorButton`, `scrolledOutside`, `offsetTop` /
+//!   `colorTopPicks` / `fontTopPicks`, `minimapEnabled`: GPUI chrome, not
+//!   board state;
+//! - pen handling (`penMode`, `penDetected`, `lastPointerDownWith`),
+//!   `cursorButton`, `scrolledOutside`, `offsetTop` /
 //!   `offsetLeft` / `width` / `height` (the viewport size is passed to
 //!   `viewport.rs`), `scrollConstraints` (a host API we don't expose):
 //!   window and input plumbing the app owns;
@@ -25,8 +25,11 @@
 //!   `originSnapOffset`, `hoveredElementIds`, `elementsToHighlight`,
 //!   `activeEmbeddable`, `currentHoveredFontFamily`,
 //!   `shouldCacheIgnoreZoom`): they live with the tool state machines;
-//! - `bindingPreference`, `isMidpointSnappingEnabled`, `boxSelectionMode`:
-//!   settings we don't offer yet; their defaults are what the tools assume.
+//!
+//! The preferences upstream keeps in the browser (`showHints`,
+//! `boxSelectionMode`, `inputDevice`, `zenModeEnabled`, `stats`, the snapping
+//! and binding switches) are the app's preferences (`src/board/prefs.rs`
+//! loads them into a board as it opens).
 
 use super::consts::*;
 use super::types::{Arrowhead, BindMode, FillStyle, StrokeStyle, StrokeVariability, TextAlign};
@@ -59,6 +62,29 @@ str_enum!(
     StrokeRoundness { Round = "round", Sharp = "sharp" }
 );
 str_enum!(ArrowType { Sharp = "sharp", Round = "round", Elbow = "elbow" });
+str_enum!(
+    /// `AppState["boxSelectionMode"]`: what a selection box picks, the
+    /// elements wholly inside it or every one it touches.
+    BoxSelectionMode { Contain = "contain", Overlap = "overlap" }
+);
+str_enum!(
+    /// `InputDevice`: what a plain wheel does (a mouse's zooms).
+    InputDevice { Auto = "auto", Trackpad = "trackpad", Mouse = "mouse" }
+);
+
+impl InputDevice {
+    /// `resolveInputDevice`: no detection yet, so `auto` is a trackpad.
+    pub fn resolve(self) -> InputDevice { if self == InputDevice::Auto { InputDevice::Trackpad } else { self } }
+}
+
+/// `STATS_PANELS`: the stats panel's sections, as bits of `Stats::panels`.
+pub const STATS_GENERAL: u8 = 1;
+pub const STATS_ELEMENT_PROPERTIES: u8 = 2;
+
+/// `AppState["stats"]`: whether the stats panel shows, and which of its
+/// sections are open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats { pub open: bool, pub panels: u8 }
 
 impl ArrowType {
     /// `onKeyDown`: A pressed again with the arrow tool cycles sharp → round → elbow.
@@ -168,6 +194,14 @@ pub struct AppState {
     /// cursor. Off by default (upstream: on; the user's call, see
     /// docs/design/board-parity.md §六).
     pub show_hints: bool,
+    pub box_selection_mode: BoxSelectionMode,
+    pub input_device: InputDevice,
+    // modes and panels
+    /// Zen mode (⌥Z): the canvas with only the tool bar, the menu and the zoom.
+    pub zen_mode_enabled: bool,
+    /// View mode (⌥R): read only, any drag pans.
+    pub view_mode_enabled: bool,
+    pub stats: Stats,
 }
 
 impl Default for AppState {
@@ -221,6 +255,11 @@ impl Default for AppState {
             view_background_color: COLOR_WHITE.into(),
             name: None,
             show_hints: false,
+            box_selection_mode: BoxSelectionMode::Contain,
+            input_device: InputDevice::Auto,
+            zen_mode_enabled: false,
+            view_mode_enabled: false,
+            stats: Stats { open: false, panels: STATS_GENERAL | STATS_ELEMENT_PROPERTIES },
         }
     }
 }
@@ -290,6 +329,11 @@ pub const APP_STATE_STORAGE_CONF: &[(&str, StorageConf)] = &[
     ("viewBackgroundColor", conf(true, true, true, true)),
     ("name", conf(true, false, false, true)),
     ("showHints", conf(true, false, false, false)),
+    ("boxSelectionMode", conf(true, false, false, false)),
+    ("inputDevice", conf(true, false, false, false)),
+    ("zenModeEnabled", conf(true, false, false, false)),
+    ("viewModeEnabled", conf(false, false, false, false)),
+    ("stats", conf(true, false, false, false)),
 ];
 
 pub fn storage_conf(key: &str) -> Option<StorageConf> { APP_STATE_STORAGE_CONF.iter().find(|(k, _)| *k == key).map(|(_, c)| *c) }
