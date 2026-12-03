@@ -150,6 +150,9 @@ fn commands(me: &BoardView) -> Vec<Cmd> {
     let content = els.iter().any(|e| !e.is_deleted);
     add(Cat::Export, ("复制为 PNG 到剪贴板", "Copy to clipboard as PNG"), Some("Shift+Alt+C"), &[], act(B::CopyAsPng), content);
     add(Cat::Export, ("复制为 SVG 到剪贴板", "Copy to clipboard as SVG"), None, &[], act(B::CopyAsSvg), content);
+    add(Cat::Export, ("导出图片…", "Export image..."), Some("CtrlOrCmd+Shift+E"), &["png", "svg", "picture"], act(B::ExportImage), content);
+    add(Cat::Export, ("另存为…", "Save to..."), Some("CtrlOrCmd+Shift+S"), &["excalidraw", "file", "download"], act(B::SaveToDisk), true);
+    add(Cat::Export, ("打开…", "Open"), None, &["load", "excalidraw", "file"], act(B::LoadScene), !a.view_mode_enabled);
     // additionalCommands
     let dark = crate::theme::dark();
     add(Cat::App, if dark { ("浅色模式", "Light mode") } else { ("深色模式", "Dark mode") }, Some("Shift+Alt+D"), &[], act(B::ToggleAppearance), true);

@@ -63,4 +63,8 @@ pub(super) fn step(label: &str, ws: &mut Workspace, cx: &mut Context<Workspace>)
     }).collect();
     let groups: std::collections::BTreeSet<&str> = me.scene.non_deleted_elements().flat_map(|e| e.group_ids.iter().map(String::as_str)).collect();
     eprintln!("devtools: board-state {label}+p12 {} {} bound=[{}] groups={}", crate::board::chrome::charts::state(me), crate::board::chrome::mermaid::state(me), bound.join(" "), groups.len());
+    // interop, export and files (board-parity P4 / P5): the canvas state a save writes, the dialogs, the history
+    let a = &me.app;
+    let images: Vec<String> = me.files.values().map(|f| format!("{}:{}", f.mime_type, if f.data_url.is_some() { "inline" } else if f.path.is_some() { "asset" } else { "none" })).collect();
+    eprintln!("devtools: board-state {label}+p45 bg={} grid={} locked_groups={} {} redo={} files=[{}]", a.view_background_color, a.grid_mode_enabled, a.locked_multi_selections.len(), crate::board::chrome::export::state(me, cx), me.history.redo_stack.len(), images.join(" "));
 }

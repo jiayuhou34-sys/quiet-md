@@ -24,7 +24,7 @@ actions!(board, [
     NudgeLeft, NudgeRight, NudgeUp, NudgeDown, NudgeLeftBig, NudgeRightBig, NudgeUpBig, NudgeDownBig,
     FlowLeft, FlowRight, FlowUp, FlowDown, NavLeft, NavRight, NavUp, NavDown,
     TextIndent, TextOutdent, TextZoomIn, TextZoomOut, TextResetZoom, ToggleZenMode, ToggleViewMode, ToggleStats, ToggleTheme, Link,
-    FindOnCanvas, CommandPalette,
+    FindOnCanvas, CommandPalette, ExportImage, SaveToDisk,
 ]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -86,6 +86,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-3", ZoomToFitSelection, pick),
         KeyBinding::new("shift-#", ZoomToFitSelection, pick),
         KeyBinding::new("shift-alt-c", CopyAsPng, e),
+        // `actionChangeExportScale`'s dialog and `actionSaveFileToDisk` (both `viewMode: true`)
+        KeyBinding::new("cmd-shift-e", ExportImage, c),
+        KeyBinding::new("cmd-shift-s", SaveToDisk, c),
         KeyBinding::new("alt-h", DistributeH, e),
         KeyBinding::new("alt-v", DistributeV, e),
         KeyBinding::new("pageup", PageUp, c),
@@ -217,6 +220,8 @@ pub fn listeners(d: Stateful<Div>, cx: &mut Context<BoardView>) -> Stateful<Div>
         .on_action(cx.listener(|me, _: &ZoomToSelection, w, cx| run(BoardAction::ZoomToSelection)(me, w, cx)))
         .on_action(cx.listener(|me, _: &ZoomToFitSelection, w, cx| run(BoardAction::ZoomToFitSelection)(me, w, cx)))
         .on_action(cx.listener(|me, _: &CopyAsPng, w, cx| run(BoardAction::CopyAsPng)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &ExportImage, w, cx| run(BoardAction::ExportImage)(me, w, cx)))
+        .on_action(cx.listener(|me, _: &SaveToDisk, w, cx| run(BoardAction::SaveToDisk)(me, w, cx)))
         .on_action(cx.listener(|me, _: &DistributeH, w, cx| run(BoardAction::Distribute(Axis::X))(me, w, cx)))
         .on_action(cx.listener(|me, _: &DistributeV, w, cx| run(BoardAction::Distribute(Axis::Y))(me, w, cx)))
         .on_action(cx.listener(|me, _: &PageUp, _, cx| page(me, false, false, cx)))

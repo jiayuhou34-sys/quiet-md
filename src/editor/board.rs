@@ -25,12 +25,20 @@ pub struct BoardUi {
     open: Option<(BlockId, Entity<BoardView>, Subscription)>,
     /// The open board has written a change back (later ones join its undo step).
     saved_once: bool,
+    /// The open board's key in `KEPT`.
+    open_key: Option<String>,
     /// Thumbnail painters by block (their caches key on element versions).
     thumbs: RefCell<HashMap<BlockId, Rc<RefCell<Painter>>>>,
 }
 
 /// Room around the drawing in a thumbnail.
 const PAD: f32 = 16.;
+
+/// What closed boards left (`BoardView::keep`: their undo history), by
+/// document id and block, for when they open again in this run; the
+/// latest few.
+const KEEP: usize = 16;
+thread_local! { static KEPT: RefCell<Vec<(String, crate::board::Kept)>> = const { RefCell::new(Vec::new()) }; }
 
 impl R<'_> {
     pub(super) fn board_block(&self, b: &Block, bd: &Arc<Board>, cx: &mut Context<Editor>) -> AnyElement {
@@ -79,7 +87,9 @@ use gpui::prelude::FluentBuilder;
 impl Editor {
     pub(super) fn open_board(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(BlockKind::Board(bd)) = self.core.block(id).map(|b| b.kind.clone()) else { return };
-        let view = cx.new(|cx| BoardView::new(bd, window, cx));
+        let key = self.kept_key(id);
+        let kept = key.as_ref().and_then(|k| KEPT.with(|v| { let mut v = v.borrow_mut(); let i = v.iter().position(|e| e.0 == *k)?; Some(v.remove(i).1) }));
+        let view = cx.new(|cx| BoardView::new(bd, kept, window, cx));
         let sub = cx.subscribe_in(&view, window, move |e, view, ev: &BoardEvent, window, cx| match ev {
             BoardEvent::Close => {
                 let board = view.read(cx).board();
@@ -112,13 +122,36 @@ impl Editor {
             }
         });
         let place = self.link_place(id, cx.weak_entity(), window);
-        view.update(cx, |v, _| v.set_link_place(place));
+        let title = crate::model::display_title(&self.core.doc.title.text);
+        view.update(cx, |v, _| { v.set_link_place(place); v.set_title(title); });
         self.boards.saved_once = false;
+        self.boards.open_key = key;
         self.menu = None;
         self.slash = None;
         view.update(cx, |v, cx| v.focus(window, cx));
         self.boards.open = Some((id, view, sub));
         cx.notify();
+    }
+
+    /// Board `block`'s key in `KEPT`: the editor's document and the block's ref
+    /// (a standalone file has the one board). Not read from the `Workspace`, which is
+    /// mid-update when it opens a document straight onto a board.
+    fn kept_key(&self, block: BlockId) -> Option<String> {
+        let doc = Some(self.doc_id.as_str()).filter(|d| !d.is_empty())?;
+        let pin = if self.board_file { String::new() } else { fdl_core::block_ref::pin_of(&self.core.doc, block)? };
+        Some(format!("{doc}#{pin}"))
+    }
+
+    /// The open board is leaving: what it leaves (its undo history) is kept for its next opening.
+    fn keep_open_board(&mut self, cx: &App) {
+        let (Some((_, view, _)), Some(key)) = (self.boards.open.as_ref(), self.boards.open_key.take()) else { return };
+        let kept = view.read(cx).keep();
+        KEPT.with(|v| {
+            let mut v = v.borrow_mut();
+            v.retain(|e| e.0 != key);
+            v.push((key, kept));
+            if v.len() > KEEP { v.remove(0); }
+        });
     }
 
     /// Where board `block` is in the library, asked when one of its element links is made
@@ -149,6 +182,7 @@ impl Editor {
                 view.update(cx, |v, cx| v.finish_pending(window, cx));
                 let board = view.read(cx).board();
                 // (not `close_board`: a standalone file would be left)
+                self.keep_open_board(cx);
                 if let Some((id, ..)) = self.boards.open.take() && self.core.set_board(id, Arc::unwrap_or_clone(board), self.boards.saved_once) { self.changed_preserving_viewport(window, cx); }
             }
             self.open_board(target, window, cx);
@@ -173,6 +207,7 @@ impl Editor {
                 let view = view.clone();
                 view.update(cx, |v, cx| v.finish_pending(window, cx));
                 let board = view.read(cx).board();
+                self.keep_open_board(cx);
                 if let Some((id, ..)) = self.boards.open.take() && self.core.set_board(id, Arc::unwrap_or_clone(board), self.boards.saved_once) { self.changed_preserving_viewport(window, cx); }
             }
             self.open_board(target, window, cx);
@@ -193,6 +228,7 @@ impl Editor {
     /// Leaves the board, writing `board` back when it changed (one undo step);
     /// a standalone file is left altogether.
     pub(super) fn close_board(&mut self, board: Option<Arc<Board>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_open_board(cx);
         let Some((id, ..)) = self.boards.open.take() else { return };
         if let Some(bd) = board && self.core.set_board(id, Arc::unwrap_or_clone(bd), self.boards.saved_once) {
             self.changed_preserving_viewport(window, cx);
@@ -220,7 +256,7 @@ impl Editor {
         match found {
             Some((now, bd)) => { *id = now; view.update(cx, |v, cx| v.reload(&bd, cx)); }
             // its block is gone: back to the document (a standalone file always has its board)
-            None => self.boards.open = None,
+            None => { self.boards.open = None; self.boards.open_key = None; }
         }
     }
 

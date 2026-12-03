@@ -742,11 +742,18 @@ fn image_of(fd: &FileData, long: f32, data_images: &mut HashMap<String, Option<A
     data_images.entry(fd.id.clone()).or_insert_with(|| decode_data_url(url)).clone()
 }
 
+/// A data URL's picture: a raster image, or an SVG (`image/svg+xml`, which
+/// excalidraw.com's scenes hold) drawn at its size, at most `cap` on the long edge.
+fn load_picture(bytes: &[u8], cap: u32) -> Option<image::DynamicImage> {
+    if crate::editor::image::is_svg(bytes) { return crate::editor::image::svg_pixels(bytes, cap).map(|(im, ..)| im); }
+    image::load_from_memory(bytes).ok()
+}
+
 fn decode_data_url(url: &str) -> Option<Arc<RenderImage>> {
     use base64::Engine;
     let (_, b64) = url.split_once(";base64,")?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
-    let mut rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let mut rgba = load_picture(&bytes, 4096)?.into_rgba8();
     for px in rgba.as_chunks_mut::<4>().0 { px.swap(0, 2); }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
@@ -862,7 +869,7 @@ fn decode_source(fd: &FileData, cap: u32) -> Option<geom::Src> {
             use base64::Engine;
             let (_, b64) = fd.data_url.as_deref()?.split_once(";base64,")?;
             let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
-            let mut im = image::load_from_memory(&bytes).ok()?;
+            let mut im = load_picture(&bytes, cap)?;
             if im.width().max(im.height()) > cap { im = im.thumbnail(cap, cap); }
             im.into_rgba8()
         }

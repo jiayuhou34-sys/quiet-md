@@ -188,6 +188,13 @@ pub enum BoardAction {
     AddToLibrary,
     /// The sidebar's trigger (the palette's 素材库): the library's panel, or shut.
     ToggleLibrary,
+    // files (`chrome::export`)
+    /// 导出图片… (⇧⌘E): the image export dialog (`openDialog: imageExport`).
+    ExportImage,
+    /// 另存为… (⇧⌘S, `actionSaveFileToDisk`): the board as a `.excalidraw` file.
+    SaveToDisk,
+    /// 打开… (`actionLoadScene`): a `.excalidraw` in place of the board.
+    LoadScene,
 }
 
 impl BoardAction {
@@ -199,6 +206,6 @@ impl BoardAction {
         use BoardAction::*;
         matches!(self, ZoomIn | ZoomOut | ResetZoom | ZoomToFit | ZoomToSelection | ZoomToFitSelection | ToggleGrid | ToggleSnap | ToggleArrowBinding
             | ToggleMidpointSnapping | ToggleToolLock | ToggleShowHints | ToggleZenMode | ToggleViewMode | ToggleStats | ToggleStatsPanel(_) | BoxSelection(_)
-            | InputDevice(_) | ToggleAppearance | ShowHelp | Copy | CopyAsPng | CopyAsSvg | CopyText | Deselect)
+            | InputDevice(_) | ToggleAppearance | ShowHelp | Copy | CopyAsPng | CopyAsSvg | CopyText | Deselect | ExportImage | SaveToDisk)
     }
 }

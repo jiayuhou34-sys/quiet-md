@@ -50,6 +50,9 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         }
         BoardAction::AddToLibrary => { me.finish_pending(window, cx); return super::library::add_selection(me, false, cx); }
         BoardAction::ToggleLibrary => return super::library::toggle(me, cx),
+        BoardAction::ExportImage => return super::chrome::export::open(me, window, cx),
+        BoardAction::SaveToDisk => return super::chrome::export::save_scene(me, window, cx),
+        BoardAction::LoadScene => return super::chrome::export::pick_scene(me, window, cx),
         // `actionToggleTheme`: the app's 外观 (its own ⌘⇧D handler)
         BoardAction::ToggleAppearance => { cx.dispatch_action(&crate::app::ToggleDarkMode); return; }
         _ => {}
@@ -142,7 +145,8 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
         BoardAction::Arrowhead(end, h) => action_change_arrowhead(&els, &app, if end == End::Start { StartOrEnd::Start } else { StartOrEnd::End }, h),
         BoardAction::ArrowType(t) => action_change_arrow_type(&els, &app, t),
         BoardAction::ZoomIn | BoardAction::ZoomOut | BoardAction::ResetZoom | BoardAction::ZoomToFit | BoardAction::ZoomToSelection | BoardAction::ZoomToFitSelection | BoardAction::ShowHelp
-            | BoardAction::Link | BoardAction::CopyElementLink | BoardAction::LinkToElement | BoardAction::AddToLibrary | BoardAction::ToggleLibrary => unreachable!(),
+            | BoardAction::Link | BoardAction::CopyElementLink | BoardAction::LinkToElement | BoardAction::AddToLibrary | BoardAction::ToggleLibrary
+            | BoardAction::ExportImage | BoardAction::SaveToDisk | BoardAction::LoadScene => unreachable!(),
         BoardAction::ToggleGrid => {
             let mut a = app.clone();
             a.grid_mode_enabled = !a.grid_mode_enabled;
@@ -394,12 +398,22 @@ pub(crate) fn write_clipboard(text: String, cx: &mut Context<BoardView>) {
 }
 
 /// `actionCopy`: the selection (with labels and frame children) and its
-/// files as `excalidraw/clipboard` JSON.
+/// files as `excalidraw/clipboard` JSON. Each picture goes along as a data
+/// URL (`dataURL`, as upstream's), so it shows when pasted on
+/// excalidraw.com or into another library; its library path stays beside
+/// it, so a paste here finds the file it has.
 fn copy(me: &mut BoardView, cx: &mut Context<BoardView>) {
     let els = me.scene.elements_including_deleted();
     let sel = get_elements_to_copy(els, &me.app);
     if sel.is_empty() { return; }
-    let out = copy_to_clipboard(&sel, Some(&me.files));
+    let root = crate::store::Store::active_dir();
+    let used: rustc_hash::FxHashSet<&str> = sel.iter().filter_map(|e| e.image().and_then(|i| i.file_id.as_deref())).collect();
+    let files: std::collections::BTreeMap<String, super::types::FileData> = me.files.iter().filter(|(k, _)| used.contains(k.as_str())).map(|(k, f)| {
+        let mut f = f.clone();
+        if f.data_url.is_none() { f.data_url = fdl_core::whiteboard::data_url_in(&root, &f); }
+        (k.clone(), f)
+    }).collect();
+    let out = copy_to_clipboard(&sel, Some(&files));
     if let Some((_, json)) = out.into_iter().find(|(t, _)| *t == super::image::mime::TEXT) { write_clipboard(json, cx); }
 }
 
@@ -466,6 +480,12 @@ fn write_picture(me: &mut BoardView, bd: &crate::whiteboard::Board, png: bool, c
         return toast(Tone::Error, tr("无法复制到剪贴板。", "Couldn't copy to clipboard."), cx);
     };
     toast(Tone::Info, if sel { tr("已将所选项作为 PNG 复制到剪贴板（浅色模式）", "Copied selection to clipboard as PNG (Light mode)") } else { tr("已将画布作为 PNG 复制到剪贴板（浅色模式）", "Copied canvas to clipboard as PNG (Light mode)") }, cx);
+    write_png_clipboard(bytes, cx);
+}
+
+/// PNG bytes where the next paste reads a picture: the harness's stand-in
+/// clipboard when a script set one, else the system clipboard.
+pub(crate) fn write_png_clipboard(bytes: Vec<u8>, cx: &mut Context<BoardView>) {
     let img = Image::from_bytes(ImageFormat::Png, bytes);
     let mut fake = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap();
     if let Some(f) = fake.as_mut() {
@@ -477,7 +497,7 @@ fn write_picture(me: &mut BoardView, bd: &crate::whiteboard::Board, png: bool, c
 }
 
 /// An SVG drawn at `scale` as PNG bytes.
-fn rasterize(svg: &str, scale: f32) -> Option<Vec<u8>> {
+pub(crate) fn rasterize(svg: &str, scale: f32) -> Option<Vec<u8>> {
     let mut o = resvg::usvg::Options::default();
     o.fontdb_mut().load_system_fonts();
     super::fonts::load_into(o.fontdb_mut(), super::text_wrapping::contains_cjk(svg));
@@ -500,7 +520,10 @@ pub fn insert_scene(me: &mut BoardView, els: &[super::types::Element], files: Op
     let frame = me.top_frame_at(at, &Default::default());
     let o = PasteOpts { scene_point: at, grid_size: me.grid(Default::default()), retain_seed, preserve_frame_children_order: false, top_layer_frame: frame.as_deref(), measure: &*m, hooks: &hooks };
     let app = me.app.clone();
-    if let Some(r) = add_elements_from_paste_or_library(&mut me.scene, &mut me.files, els, files, &app, &o) {
+    // pictures that came inline (excalidraw.com's, another library's) go into `.assets`
+    let mut files = files.cloned();
+    if let Some(f) = &mut files { super::tools::image::store_inline_files(f, None); }
+    if let Some(r) = add_elements_from_paste_or_library(&mut me.scene, &mut me.files, els, files.as_ref(), &app, &o) {
         r.selection.apply(&mut me.app);
         me.sync_linear();
         me.app.active_tool = update_active_tool(&me.app, ToolType::Selection);
@@ -558,18 +581,8 @@ pub(crate) fn mermaid_scene(me: &BoardView, def: &str, quotes: bool) -> Result<(
     Ok((els, files))
 }
 
-/// Data-URL files written into the library as the image tool writes them
-/// (`files` then point to them).
-pub(crate) fn store_files(files: &mut std::collections::BTreeMap<String, super::types::FileData>) {
-    use base64::Engine;
-    for f in files.values_mut() {
-        let Some(b64) = f.data_url.as_deref().and_then(|u| u.split_once(";base64,")).map(|(_, b)| b.to_string()) else { continue };
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
-        let Ok(path) = crate::editor::image::store_image_named(&bytes, "png", Some("mermaid")) else { continue };
-        f.path = Some(fdl_core::paths::portable_in(&path, &crate::store::Store::active_dir()).unwrap_or_else(|| path.to_string_lossy().into_owned()));
-        f.data_url = None;
-    }
-}
+/// The Mermaid dialog's picture written into the library (`store_inline_files`).
+pub(crate) fn store_files(files: &mut std::collections::BTreeMap<String, super::types::FileData>) { super::tools::image::store_inline_files(files, Some("mermaid")) }
 
 /// The scene embedded in a pasted PNG or SVG (`loadFromBlob`), if any.
 fn embedded_scene(bytes: &[u8], mime: &str) -> Option<super::restore::SceneData> {

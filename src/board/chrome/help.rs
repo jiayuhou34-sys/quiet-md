@@ -91,6 +91,8 @@ fn editor() -> Vec<Row> {
         Row(tr("深度选择", "Deep select"), vec![with("CtrlOrCmd", click)], false),
         Row(tr("在方框内深度选择并避免拖拽", "Deep select within box, and prevent dragging"), vec![with("CtrlOrCmd", drag)], false),
         r(tr("复制为 PNG 到剪贴板", "Copy to clipboard as PNG"), &["Shift+Alt+C"]),
+        r(tr("导出图片", "Export image"), &["CtrlOrCmd+Shift+E"]),
+        r(tr("另存为", "Save to..."), &["CtrlOrCmd+Shift+S"]),
         r(tr("拷贝样式", "Copy styles"), &["CtrlOrCmd+Alt+C"]),
         r(tr("粘贴样式", "Paste styles"), &["CtrlOrCmd+Alt+V"]),
         r(tr("置于底层", "Send to back"), &[if mac { "CtrlOrCmd+Alt+[" } else { "CtrlOrCmd+Shift+[" }]),

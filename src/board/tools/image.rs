@@ -76,10 +76,11 @@ pub fn insert_images(me: &mut BoardView, images: Vec<(Vec<u8>, String, Option<St
         let id = generate_id_from_file(&bytes);
         let (bytes, ext) = resize_image_file(bytes, ext);
         if bytes.len() > MAX_IMAGE_FILE_SIZE_BYTES { too_big = true; continue; }
-        let Ok(path) = crate::editor::image::store_image_named(&bytes, &ext, name.as_deref()) else { continue };
+        let Ok(path) = store_bytes(&bytes, &ext, name.as_deref()) else { continue };
         let rel = fdl_core::paths::portable_in(&path, &crate::store::Store::active_dir()).unwrap_or_else(|| path.to_string_lossy().into_owned());
         let mime = normalize_file_mime_type(&format!("x.{ext}"), "", &bytes);
-        let natural = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).map(|(w, h)| (w as f64, h as f64));
+        let natural = if ext == "svg" { crate::editor::image::svg_pixels(&bytes, 64).map(|(_, w, h)| (w as f64, h as f64)) }
+            else { image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).map(|(w, h)| (w as f64, h as f64)) };
         let now = super::super::mutate::get_updated_timestamp();
         me.files.entry(id.clone()).or_insert(FileData { id: id.clone(), mime_type: mime, data_url: None, path: Some(rel), created: now, last_retrieved: Some(now), version: None, extra: Default::default() });
         let frame = me.top_frame_at(at, &Default::default());
@@ -103,6 +104,39 @@ pub fn insert_images(me: &mut BoardView, images: Vec<(Vec<u8>, String, Option<St
     super::selection::select_only(me, &ids, false);
     me.app.active_tool = super::super::actions::update_active_tool(&me.app, super::super::app_state::ToolType::Selection);
     me.commit(Some(CaptureUpdateAction::Immediately), cx);
+}
+
+/// Pictures a scene brings inline (`dataURL`: a paste or drop from
+/// excalidraw.com or another library, the Mermaid dialog's picture) go into
+/// the library's `.assets` as the image tool's do, and the scene's `files`
+/// keep the path (documents store no data URLs). A file whose path is in
+/// this library already (a copy from one of our boards keeps it) only drops
+/// the inline copy. `name`: what the stored file is named after.
+pub fn store_inline_files(files: &mut std::collections::BTreeMap<String, FileData>, name: Option<&str>) {
+    use fdl_core::vfs::PathExt as _;
+    let root = crate::store::Store::active_dir();
+    for f in files.values_mut() {
+        let Some(url) = f.data_url.as_deref() else { continue };
+        if f.path.as_deref().and_then(|p| crate::store::image_path_in(&root, p)).is_some_and(|p| p.fs_exists()) { f.data_url = None; continue; }
+        let Some((bytes, ext)) = fdl_core::whiteboard::data_url_bytes(url) else { continue };
+        let Ok(path) = store_bytes(&bytes, ext, name) else { continue };
+        f.path = Some(fdl_core::paths::portable_in(&path, &root).unwrap_or_else(|| path.to_string_lossy().into_owned()));
+        f.data_url = None;
+    }
+}
+
+/// A board picture's bytes written into `.assets`: raster images as the
+/// document's are (`store_image_named`); an SVG (which documents don't take)
+/// as it is, once it parses.
+pub fn store_bytes(bytes: &[u8], ext: &str, name: Option<&str>) -> Result<PathBuf, &'static str> {
+    if ext != "svg" { return crate::editor::image::store_image_named(bytes, ext, name); }
+    if crate::editor::image::svg_pixels(bytes, 64).is_none() { return Err("svg"); }
+    let dir = crate::store::Store::assets_dir();
+    let _ = fdl_core::vfs::create_dir_all(&dir);
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = dir.join(match name { Some(n) => format!("{}-{n}.svg", &id[..8]), None => format!("{id}.svg") });
+    fdl_core::vfs::write(&path, bytes).map_err(|_| "svg")?;
+    Ok(path)
 }
 
 /// `resizeImageFile` (`maxWidthOrHeight`): a raster image with a side over

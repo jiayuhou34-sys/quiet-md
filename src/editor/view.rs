@@ -347,6 +347,8 @@ pub struct Editor {
     /// A standalone 画板 (`.excalidraw`): its one board is open over the
     /// window, and leaving it leaves the file.
     pub board_file: bool,
+    /// The library id of the document shown (set by `Workspace::try_open`; empty for a scratch editor).
+    pub doc_id: String,
     pub(super) ro_doc: Option<crate::model::Document>,
     /// 版本历史 preview: this snapshot is not the live document. Only the
     /// hint text differs from 阅读模式.
@@ -578,6 +580,7 @@ impl Editor {
             read_only: false,
             markdown: false,
             board_file: false,
+            doc_id: String::new(),
             ro_doc: None,
             preview: false,
             history_drawer: false,
@@ -2238,6 +2241,15 @@ impl Editor {
         let md = self.markdown;
         let keep = |b: Vec<Block>| if md { crate::markdown::keepable(b) } else { b };
         let internal = meta.and_then(|xml| docxml::parse(&xml).ok()).map(|d| keep(d.blocks)).filter(|b| !b.is_empty());
+        // Board JSON (elements copied from a board, ours or excalidraw.com's, or a whole
+        // `.excalidraw`): a 画板 block holding them, its pictures put into `.assets`.
+        // A Markdown file can't keep a board: it takes the text.
+        if !plain && !md && rich_target && internal.is_none() && let Some(mut bd) = text.as_deref().and_then(crate::whiteboard::Board::from_clipboard) {
+            crate::board::tools::image::store_inline_files(&mut bd.files, None);
+            self.core.paste_blocks(vec![Block::new(BlockKind::Board(std::sync::Arc::new(bd)), RichText::default()), Block::text("")]);
+            self.slash = None;
+            return self.changed(window, cx);
+        }
         let html = match &fake {
             Some(f) => f.html.clone(),
             None if !plain && internal.is_none() && rich_target && !text.as_deref().is_some_and(crate::paste::has_math) => {

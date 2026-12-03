@@ -3,12 +3,15 @@
 //! `dropdownMenu/*` @ 3a317b5: the hamburger (`.main-menu-trigger`, a ghost
 //! button on a one-item `design::Toolbar`) opens a menu in the app's look
 //! (`design::Popover`, `MenuItem`: icon, text, shortcut) 4 under it. The
-//! default items we support: 命令面板, 在画布上查找, 帮助 and 重置画布 (with its confirm dialog),
+//! default items we support: 打开…, 另存为… and 导出图片… (`chrome::export`), 命令面板,
+//! 在画布上查找, 帮助 and 重置画布 (with its confirm dialog),
 //! 偏好设置 (`DefaultItems.Preferences`, a submenu), the theme
 //! (`ToggleTheme`: the app's 外观) and the canvas background
 //! (`ChangeCanvasBackground`), in `AppMainMenu`'s order.
-//! Differs: no open / save / export / socials / language items (the
-//! app's header, above the board, has the way back and the document menu);
+//! Differs: 另存为… is upstream's `Export` (whose dialog's one offline card
+//! is 保存到本地); no 保存 (⌘S: a board saves as it is edited), socials or
+//! language items (the app's header, above the board, has the way back and
+//! the document menu);
 //! 偏好设置 has no 小地图 (we have no minimap).
 //! A keyboard menu (`Popover::keyboard`): its rows by the arrows; the canvas
 //! background's swatches only by the pointer (Tab stays in a keyboard menu).
@@ -71,6 +74,10 @@ pub(crate) fn main_menu(me: &BoardView, window: &mut Window, cx: &mut Context<Bo
                 if matches!(pop(cx), Some(Pop::MainMenu | Pop::Preferences)) && !in_sub { set_pop(None, cx) }
             }))
             .child(recorder(|b| MENU.with(|m| m.set(Some(b)))))
+            // `LoadScene`, `Export` (its one card here: save to disk), `SaveAsImage` (`AppMainMenu`'s first rows)
+            .when(!me.app_state().view_mode_enabled, |d| d.child(dropdown_item("board-mm-open", Some("folder-open"), tr("打开…", "Open"), None, false).on_click(run(BoardAction::LoadScene)).on_hover(hover(Pop::MainMenu))))
+            .child(dropdown_item("board-mm-save", Some("export"), tr("另存为…", "Save to..."), Some(shortcut("CtrlOrCmd+Shift+S")), false).on_click(run(BoardAction::SaveToDisk)).on_hover(hover(Pop::MainMenu)))
+            .child(dropdown_item("board-mm-export", Some("excalidraw/image"), tr("导出图片…", "Export image..."), Some(shortcut("CtrlOrCmd+Shift+E")), false).on_click(run(BoardAction::ExportImage)).on_hover(hover(Pop::MainMenu)))
             // `CommandPalette`, `SearchMenu` (before 帮助, as `AppMainMenu`)
             .child(dropdown_item("board-mm-palette", None, tr("命令面板", "Command palette"), Some(shortcut("CtrlOrCmd+/")), false).inset().on_hover(hover(Pop::MainMenu))
                 .on_click(cx.listener(|me, _, window, cx| { set_pop(None, cx); super::palette::toggle(me, window, cx) })))

@@ -60,7 +60,7 @@ pub enum BoardEvent {
     /// 退出 / Esc with nothing left to cancel: back to the document (or out
     /// of the file).
     Close,
-    /// The elements changed (a committed step): save.
+    /// The elements or the canvas state a file keeps changed (a committed step): save.
     Changed,
     /// A note for the user (the window's toast; upstream's `appState.toast`, and
     /// `errorMessage` as an error).
@@ -201,6 +201,14 @@ pub struct BoardView {
     pub(crate) charts_focus: Option<crate::design::DialogFocus>,
     pub(crate) mermaid: Option<chrome::mermaid::Mermaid>,
     pub(crate) mermaid_focus: Option<crate::design::DialogFocus>,
+    /// The image export dialog (`chrome::export`), a loaded scene waiting for the
+    /// overwrite confirmation, and their focus.
+    pub(crate) export: Option<chrome::export::Export>,
+    pub(crate) export_focus: Option<crate::design::DialogFocus>,
+    pub(crate) loading: Option<restore::SceneData>,
+    pub(crate) loading_focus: Option<crate::design::DialogFocus>,
+    /// What exports are named after: the document's title (`set_title`).
+    pub(crate) title: SharedString,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -232,19 +240,33 @@ pub(crate) fn tool_of(t: ToolType) -> Tool {
     }
 }
 
+/// What a closed board leaves for when it opens again in this run: the
+/// board as it closed, its scene with the deleted elements its undo steps
+/// need, its files, and the history (upstream keeps it for the session; the
+/// document's own undo takes a board session as one step).
+pub struct Kept { pub board: Arc<Board>, elements: Vec<Element>, files: BTreeMap<String, FileData>, history: History }
+
 impl BoardView {
-    pub fn new(board: Arc<Board>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `kept`: what this board left when it last closed; its history comes
+    /// back when the board is still as it left it.
+    pub fn new(board: Arc<Board>, kept: Option<Kept>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = AppState::default();
         app.apply_exported(&board.app);
         prefs::load(&mut app);
+        let kept = kept.filter(|k| *k.board == *board);
         let bd = Arc::unwrap_or_clone(board);
+        let (elements, files, history) = match kept {
+            Some(k) => (k.elements, k.files, k.history),
+            None => (bd.elements, bd.files, History::new()),
+        };
         let mut v = BoardView {
-            scene: Scene::new(bd.elements), files: bd.files, app, height: bd.height, store: Store::new(), history: History::new(),
+            scene: Scene::new(elements), files, app, height: bd.height, store: Store::new(), history,
             m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle().tab_stop(true), bounds: Rc::default(), gesture: None, space: false, nudged: false, fitted: false,
             linear: None, multi: None, suggested: None, snap_lines: vec![], origin_snap_offset: None, text: None, text_tool_hover: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
             wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None, library: None, charts: None, charts_focus: None, mermaid: None, mermaid_focus: None,
+            export: None, export_focus: None, loading: None, loading_focus: None, title: crate::settings::tr("画板", "Board").into(),
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);
@@ -497,9 +519,22 @@ impl BoardView {
         cx.notify();
     }
 
+    /// What a save writes changed: an element, the files, or the canvas
+    /// state a file carries (`for_export`: its color, the grid, locked
+    /// groups; upstream's `onChange` fires for those too).
     fn scene_version(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
         let els = self.scene.elements_including_deleted();
-        els.iter().fold(els.len() as u64 ^ (self.files.len() as u64) << 40, |n, e| n.wrapping_mul(31).wrapping_add(e.version as u64 ^ (e.version_nonce as u64) << 1 ^ e.is_deleted as u64))
+        let n = els.iter().fold(els.len() as u64 ^ (self.files.len() as u64) << 40, |n, e| n.wrapping_mul(31).wrapping_add(e.version as u64 ^ (e.version_nonce as u64) << 1 ^ e.is_deleted as u64));
+        let a = &self.app;
+        let mut h = rustc_hash::FxHasher::default();
+        (&a.view_background_color, a.grid_size.to_bits(), a.grid_step.to_bits(), a.grid_mode_enabled, &a.locked_multi_selections).hash(&mut h);
+        n ^ h.finish().rotate_left(17)
+    }
+
+    /// What the board leaves as it closes (`Kept`), for its next opening.
+    pub fn keep(&self) -> Kept {
+        Kept { board: self.board(), elements: self.scene.elements_including_deleted().to_vec(), files: self.files.clone(), history: self.history.clone() }
     }
 
     /// The board as it is now (non-deleted elements, their files): what
@@ -531,6 +566,9 @@ impl BoardView {
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) { let v = viewport::zoom_in(self.viewport(), self.canvas(), None, None); self.set_viewport(v, cx); }
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) { let v = viewport::zoom_out(self.viewport(), self.canvas(), None, None); self.set_viewport(v, cx); }
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) { let v = viewport::reset_zoom(self.viewport(), self.canvas(), None, None); self.set_viewport(v, cx); }
+
+    /// What exports are named after (the editor tells: its document's title).
+    pub fn set_title(&mut self, t: impl Into<SharedString>) { let t = t.into(); if !t.trim().is_empty() { self.title = t; } }
 
     /// Where the board is in the library, for its element links (the editor tells).
     pub fn set_link_place(&mut self, place: links::PlaceFn) { self.links.place = Some(place); }
@@ -568,6 +606,8 @@ impl Render for BoardView {
         let palette = chrome::palette::render(self, window, cx);
         let charts = chrome::charts::render(self, window, cx);
         let mermaid = chrome::mermaid::render(self, window, cx);
+        let export = chrome::export::render(self, window, cx);
+        let loading = chrome::export::render_confirm(self, window, cx);
         if std::mem::take(&mut self.refocus) && self.text.is_none() && self.frame_name.is_none() { self.focus(window, cx); }
         let canvas_el = canvas::canvas_element(self, cx).into_any_element();
         let editor = text_editor::element(self, window, cx);
@@ -613,6 +653,8 @@ impl Render for BoardView {
             .children(palette)
             .children(charts)
             .children(mermaid)
+            .children(export)
+            .children(loading)
             // the hint line follows gestures the cached chrome doesn't redraw for
             .children(chrome::hints::line(self))
             .children(chrome::hints::cursor(self))
