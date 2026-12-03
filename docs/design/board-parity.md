@@ -23,13 +23,13 @@
 | C. 数据、互通、导出、历史、库、搜索、链接 | 27 | 12 | 23 | 12 |
 | 合计 | 173 | 41 | 100 | 35 |
 
-D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计系统，剩下几处手写；键盘焦点基本没接；整块界面（库、搜索、命令面板、导出、链接、统计、欢迎屏、偏好子菜单、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和视图模式）随对应功能一起做。
+D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计系统，剩下几处手写；键盘焦点基本没接；整块界面（库、搜索、命令面板、导出、链接、统计、欢迎屏、偏好子菜单、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和查看模式）随对应功能一起做。
 
 结论：core 的算法移植基本齐全（选择、变换、绑定、肘形箭头、吸附、历史、文字排版、裁剪、画框、流程图），缺口集中在三类：
 
 1. **界面没接上 core 已有的东西**：多边形切换、自由画笔压感、元素链接、箭头端点文字、`zoomToFitSelectionInViewport`、复制选中的线条点、列表编号续接等。
-2. **整块功能没做**：网格不画、提示、链接、W 包裹、Tab 类型转换、激光笔、油漆桶、吸管、网页嵌入、自动形状、禅模式 / 视图模式、偏好设置、统计面板、导出对话框、画布搜索、命令面板、库、表格粘贴成图表、滚动条和「回到内容」。
-3. **互通有损**：我们插入的图片只存 `.assets` 路径，复制到 excalidraw.com 或导出 `.excalidraw` 后图片是空的；嵌入画板不存画布背景和网格；`lockedMultiSelections` 不读写；SVG 图片不显示。
+2. **整块功能没做**：网格不画、提示、链接、W 包裹、Tab 类型转换、激光笔、油漆桶、吸管、网页嵌入、自动形状、禅模式 / 查看模式、偏好设置、统计面板、导出对话框、画布搜索、命令面板、库、表格粘贴成图表、滚动条和「回到内容」。
+3. **互通有损**：我们插入的图片只存 `.assets` 路径，复制到 excalidraw.com 或导出 `.excalidraw` 后图片是空的；嵌入画板不存画布背景和网格；`lockedMultiSelections` 不读写；SVG 图片不显示。（P4 已补齐）
 
 ## 三、不做（依赖网络服务）
 
@@ -302,7 +302,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 |---|---|---|---|---|
 | loadScene（⌘O） | `actions/actionExport.tsx` | 应用层打开文档 | 部分 | 画板里没有入口，独立 `.excalidraw` 文件按文档打开 |
 | saveToActiveFile / saveFileToDisk（⌘S / ⇧⌘S） | `actions/actionExport.tsx` | 应用自动保存 | 部分 | 画板里没有「另存为 .excalidraw」 |
-| changeProjectName / changeExportScale / changeExportBackground / changeExportEmbedScene / exportWithDarkMode | `actions/actionExport.tsx` | 缺 | 缺 | 依赖图片导出对话框（⇧⌘E），没有移植；应用层的 Markdown / HTML / PDF 导出只能部分替代 |
+| changeProjectName / changeExportScale / changeExportBackground / changeExportEmbedScene / exportWithDarkMode | `actions/actionExport.tsx` | 有 | 有 | P5：图片导出对话框（⇧⌘E，`src/board/chrome/export.rs`），选项在一次运行里记住 |
 | addToLibrary | `actions/actionAddToLibrary.ts` | 缺 | 缺 | 本地库面板没移植（浏览在线库属于网络功能） |
 | hyperlink（⌘K、链接弹窗、元素上的链接图标） | `actions/actionLink.tsx`、`components/hyperlink/*` | `core actions/text.rs` `action_set_link` | 部分 | 只有 core；缺快捷键、面板按钮、右键菜单项、编辑弹窗和图标 |
 | copyElementLink / linkToElement / elementLinkSelector | `actions/actionElementLink.ts` | 缺 | 缺 | 上游生成 `?element=` 的网址；我们得改成应用内的深链接 |
@@ -480,10 +480,10 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | 各类型专有字段：elbow 的 `fixedSegments` / `startIsSpecial` / `endIsSpecial`，line 的 `polygon`，image 的 `crop` / `scale` / `status` / `fileId`，text 的 `labelPosition` / `baseFontSize` / `autoResize` / `lineHeight`，freedraw 的 `strokeOptions`，stickynote 的 `baseHeight`，frame 的 `name` | `types.ts`、`data/restore.ts` `restoreElement` | `restore.rs` `type_keys` / `restore_element`；`json.rs` | 已有 | iframe 的 `customData.generationData` 走 `custom_data`，保留不变。本版上游没有 embeddable 的 `validated` 字段（已用 grep 确认），所以不涉及 |
 | 旧字段修复（`strokeSharpness`、`boundElementIds`、v1 绑定、`font`、`draw` 类型、`rawText`） | `data/restore.ts` | `restore.rs` `STRIPPED_KEYS`、`migrate_legacy_bindings` | 已有 | |
 | 绑定、容器、frame、sticky、fractional index 修复，`bumpElementVersions` | `data/restore.ts` `restoreElements` | `restore.rs` | 已有 | 有 `crates/core/tests/board_model.rs` 的 `restore_*` 系列测试 |
-| 导出的 appState：`viewBackgroundColor`、`gridSize`、`gridStep`、`gridModeEnabled` | `excalidraw/appState.ts` `APP_STATE_STORAGE_CONF` 中 export:true 的字段 | `restore.rs` `ExportedAppState`、`app_state.rs` `for_export` / `apply_exported` | 部分 | **`lockedMultiSelections` 在上游是 export:true，我们漏了**。`for_export` 不写它，`restore_app_state` 也不读它，而 `actions/lock.rs` 用到了它。excalidraw.com 上锁定的多选组在我们这里往返一次就丢 |
-| 独立 `.excalidraw` 里的图片 | `data/json.ts` `serializeAsJSON`（`files` 带 `dataURL`） | `whiteboard.rs` `file_json`；`src/board/tools/image.rs` `insert_images` 只写 `path` | 行为不一致 | **在我们这里插入的图片，`files[id]` 只有 `path`（指向 `.assets`），没有 `dataURL`**。拿到 excalidraw.com 打开，图片元素是空的，因为上游不认 `path`。Markdown 导出旁边生成的 `board-N.excalidraw`（`crates/core/src/markdown.rs:345`）也有同样问题 |
-| 嵌入文档的画板保存 appState | 上游没有“嵌入”这个概念，appState 跟着文件走 | `whiteboard.rs` `from_scene` 用 `ExportedAppState::default()`；`scene_json` 只写 `elements` 和 `files` | 行为不一致 | **嵌入画板改了画布背景色或开了网格，关掉再打开就没了**，而主菜单照样提供“画布背景”。`docxml.rs:974` 的 `<whiteboard>` 也没有对应属性 |
-| appState 变更触发保存 | `onChange` 每次都触发 | `src/board/mod.rs` `scene_version`（只算元素和文件数）→ `BoardEvent::Changed` | 行为不一致 | 只改背景色或网格不会发出 `Changed`，要等关闭画板（`close_board`）或下一次改元素才写盘。独立文件在这段时间里崩溃会丢数据 |
+| 导出的 appState：`viewBackgroundColor`、`gridSize`、`gridStep`、`gridModeEnabled` | `excalidraw/appState.ts` `APP_STATE_STORAGE_CONF` 中 export:true 的字段 | `restore.rs` `ExportedAppState`、`app_state.rs` `for_export` / `apply_exported` | 已有 | P4 补上 `lockedMultiSelections`：`ExportedAppState`、`for_export` / `apply_exported`、`restore_app_state`、`json.rs` 都读写它 |
+| 独立 `.excalidraw` 里的图片 | `data/json.ts` `serializeAsJSON`（`files` 带 `dataURL`） | `whiteboard.rs` `with_inline_files` / `file_json_in` | 已有 | P4：另存为、Markdown 导出旁的 `.excalidraw`、复制到剪贴板时从 `.assets` 读出图片内联成 `dataURL`（复制时保留 `path`）；库里的独立画板照旧只存路径 |
+| 嵌入文档的画板保存 appState | 上游没有“嵌入”这个概念，appState 跟着文件走 | `whiteboard.rs` `from_scene` / `scene_json` | 已有 | P4：和默认值不同时，`<whiteboard>` 的 JSON 在 `files` 后面加 `"appState"`（背景、网格、锁定组），all-blocks.xml 有第二个画板做规范写法 |
+| appState 变更触发保存 | `onChange` 每次都触发 | `src/board/mod.rs` `scene_version`（只算元素和文件数）→ `BoardEvent::Changed` | 已有 | P4：`scene_version` 也算背景、网格和锁定组，只改它们也立刻发出 `Changed` |
 | 已删除元素 | `actionSaveToActiveFile` 写的是包含已删除元素的全集 | `whiteboard.rs` `Board::new` 过滤掉 `is_deleted` | 行为不一致 | 有意为之，影响很小，只关系到协作 reconcile。文档里已写明 |
 | 键顺序与数字格式 | `JSON.stringify(data,null,2)` | `json.rs` `write`、`js_number` | 已有 | 已知元素键按 `types.ts` 的声明顺序。`serde_json` 没开 `preserve_order`，所以 `extra` 和 `customData` 内层键会被按字母重排。数据不变，但和 excalidraw.com 做文本 diff 会有差异 |
 | `isValidExcalidrawData`，`loadFromBlob`（JSON、PNG `tEXt`、SVG payload） | `data/json.ts`、`data/blob.ts`、`data/image.ts`、`data/encode.ts` | `restore.rs` `load_from_blob` / `parse_file_contents`；`encode.rs` | 已有 | 加密的 `compressData`（分享链接）没有移植，那是网络功能 |
@@ -499,7 +499,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | 粘贴纯文本（按行拆成多个文本，⇧⌘V 粘成一个） | `App.clipboard.ts` `addTextFromPaste` | `clipboard.rs` `text_elements_from_paste` | 已有 | |
 | 粘贴 HTML 混合内容 | `clipboard.ts` `parseHTMLTree`、`App.clipboard.ts` mixedContent | `clipboard.rs` `parse_html_mixed_content`；`run.rs` `paste` 的 `MixedContent` 分支 | 部分 | `imageUrl` 解析出来后被丢掉，只粘文字。上游会 fetch 图片 URL 再插入（要联网，可选） |
 | 粘贴图片文件，以及含 scene 的 PNG | `App.clipboard.ts` `insertClipboardContent` | `run.rs` `paste` 的 `ImageFiles`、`embedded_scene` | 已有 | |
-| 粘贴 SVG 源码 | 上游作为 SVG 图片插入 | `run.rs` 的 `SvgText`：有 scene 就还原，否则当文本粘 | 行为不一致 | 因为渲染器显示不了 SVG 图片，见 §6 |
+| 粘贴 SVG 源码 | 上游作为 SVG 图片插入 | `run.rs` 的 `SvgText`：有 scene 就还原，否则当文本粘 | 行为不一致 | 渲染器已能显示 SVG 图片（P4），粘贴 SVG 源码当图片插入留作后续 |
 | 表格粘贴成图表（柱状图、折线图、雷达图，`PasteChartDialog`） | `charts/*.ts`（约 1.5k 行）、`components/PasteChartDialog.tsx`、`App.clipboard.ts:147` | 无 | 缺 | `clipboard.rs` 头注释写明没有移植 |
 | Mermaid 粘贴 | `mermaid.ts`、`App.clipboard.ts:211`，依赖 npm 包 `@excalidraw/mermaid-to-excalidraw` | 无 | 缺 | 依赖不在仓库里，要在 Rust 里重写 Mermaid 解析和布局（flowchart、sequence、class） |
 | 粘贴 URL 生成 embeddable | `App.clipboard.ts:243` | 无 | 缺 | 见“不做（网络）” |
@@ -515,7 +515,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | SVG 导出核心（bounds、padding、背景、frame clip、字体内联、`<a>` 链接、图片 symbol） | `scene/export.ts` `exportToSvg`、`renderer/staticSvgScene.ts` | `crates/core/src/board/export_svg.rs` | 已有 | 字体用 TTF 子集，不是 woff2 |
 | 复制为 SVG / PNG（有选区导出选区，否则整板） | `actionCopyAsSvg` / `actionCopyAsPng`、`data/index.ts` `exportCanvas` | `run.rs` `copy_picture` / `write_picture` / `rasterize` | 行为不一致 | 我们把 scene 也嵌进去了（上游剪贴板不嵌），属于增强。PNG 固定 2×。背景总会画上，不读 `exportBackground` |
 | 导出对话框 `ImageExportDialog`（预览、背景开关、深色、嵌入 scene、比例 1/2/3、文件名、仅导出选区） | `components/ImageExportDialog.tsx`、`actions/actionExport.tsx` | 无，`app_state.rs` 头注释写明删掉了 `export*` 字段 | 缺 | |
-| PNG 导出到文件 | `exportCanvas("png")`、`exportToCanvas` | 无，只能复制到剪贴板 | 缺 | 现有的 `rasterize` 和 `encode_png_metadata` 可以直接复用 |
+| PNG 导出到文件 | `exportCanvas("png")`、`exportToCanvas` | 导出对话框的 PNG（`export.rs` `save_image`），可嵌入场景 | 已有 | P5 |
 | SVG 导出到文件（可选嵌入 scene） | `exportCanvas("svg")`、`exportEmbedScene` | 部分：Markdown 导出会生成 `board-N.svg` 和 `.excalidraw`（`markdown.rs:345`） | 部分 | 文件里的 `<metadata>` 是空的，没有“嵌入 scene”选项 |
 | 导出背景开关（透明） | `appState.exportBackground` | `SvgExportOpts.paint_background` 有这个参数，但 UI 不传 | 部分 | |
 | 深色模式导出 | `exportWithDarkMode` → `theme: DARK` + 滤镜 | 无。导出的 SVG 和 PNG 一律是浅色 | 缺 | `color.rs` `apply_dark_mode_filter` 已经有了，导出时套上即可 |
@@ -523,7 +523,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | padding | `exportPadding`（`DEFAULT_EXPORT_PADDING`） | `SvgExportOpts.padding`（默认 10） | 已有 | 没有 UI，上游也没有 |
 | 只导出一个 frame（选中单个 frame 时：按 frame 裁剪、去掉 padding、不画名字和外框） | `scene/export.ts:178-205` `exportingFrame` | 无，`export_svg.rs` 没有对应参数 | 缺 | 对“导出某个画框”很常用 |
 | 仅导出选中 | `exportSelectionOnly` | 剪贴板复制时按选区；没有文件导出 | 部分 | |
-| 保存为 `.excalidraw` / 另存为 | `actionSaveToActiveFile`、`actionSaveFileToDisk`、`data/json.ts` `saveAsJSON`、`JSONExportDialog.tsx` | 独立画板自动保存（`store.rs` `DocKind::Board`）。嵌入画板只能通过 Markdown 导出间接拿到 | 部分 | 嵌入画板缺少“下载为 .excalidraw”。独立画板在 `src/docmenu.rs` `Page::BoardFile` 的“下载为”里只有 PDF 和 Markdown，没有 PNG / SVG / `.excalidraw` |
+| 保存为 `.excalidraw` / 另存为 | `actionSaveToActiveFile`、`actionSaveFileToDisk`、`data/json.ts` `saveAsJSON`、`JSONExportDialog.tsx` | 另存为（⇧⌘S、主菜单、命令面板）走系统保存面板；独立画板和嵌入画板的「下载为」都有 PNG / SVG 和 Excalidraw | 已有 | P5 |
 | 打开 / 载入场景（替换当前画布） | `actionLoadScene`、`loadFromJSON` | 无，只有拖入插入 | 缺 | 对嵌入画板意义不大。文档库可以直接收 `.excalidraw` 文件（`store.rs` `a_board_written_outside_is_taken_in`） |
 | HTML / PDF / 打印里的画板 | 无，是我们自己的功能 | `src/html.rs:248` `svg_in` | 已有 | |
 
@@ -567,8 +567,8 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | embeddable 静态占位（边框 + 标签或 URL）与激活 | `element/src/embeddable.ts`、`renderElement` 的占位 | `display.rs` 只画了外形，头注释写明没有占位标签 | 部分 | 内容加载属于网络功能，但离线的占位标签和 URL 应该画出来 |
 | 图片 file id（SHA-1）、`files` 映射、`.assets` 存储 | `data/blob.ts` `generateIdFromFile`、`App.tsx` `insertImages` | `image.rs` `generate_id_from_file`；`src/board/tools/image.rs` `insert_images` | 已有 | |
 | 图片缓存 | `element/src/image.ts` `ImageCache` | `src/board/render.rs` `image_of` / `Sources` | 已有 | |
-| 外部来的 dataURL 转存到 `.assets` | 上游没有这个概念 | 无，`image.rs` `data_url_to_bytes` 没有调用方 | 行为不一致 | 从 excalidraw.com 粘贴或拖入的图片，dataURL 会一直内联在文档 XML 或 `.excalidraw` 里，和设计文档“files 只存路径”的说法不符，还会让文档膨胀 |
-| SVG 图片显示 | 上游 `<img>` 能直接渲染 SVG | `render.rs` `decode_data_url` 用的是 `image::load_from_memory`，不支持 SVG | 缺 | excalidraw.com 场景里的 SVG 图片（`image/svg+xml`）在我们这里显示不出来。`resvg` 已经是依赖，可以拿来光栅化 |
+| 外部来的 dataURL 转存到 `.assets` | 上游没有这个概念 | `tools/image.rs` `store_inline_files` | 已有 | P4：粘贴、插入场景、打开文件时把 dataURL 写进 `.assets` 换成路径 |
+| SVG 图片显示 | 上游 `<img>` 能直接渲染 SVG | `render.rs` `load_picture` → `editor/image.rs` `svg_pixels`（resvg） | 已有 | P4 |
 | 大图压缩（超过 4 MiB 时缩到 1440） | `App.tsx` `insertImages` → `resizeImageFile` | `consts.rs` `MAX_IMAGE_*` 定义了，但没有用到 | 行为不一致 | 原图直接存入 `.assets`，本地可以接受。但内联复制到剪贴板时需要限制大小 |
 
 ### 7. 深色、禅、只读、网格这些 appState
@@ -592,7 +592,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 
 - **外观大体已迁到设计系统。** 09ce3edb 之后，工具栏、角落按钮、属性面板、颜色 / 字体 / 端点选择器、主菜单、右键菜单、帮助和清除确认都已经由 `design::Toolbar / Toggle / Button / ButtonGroup / Popover / MenuItem / Dialog / Card / Kbd / Field / Swatch / Slider` 拼成。`chrome/style.rs` 只剩画布自己的标记（`primary()` / `selection()` 两个上游紫色、`UI_FONT`、`PADDING`），chrome 里已经没有 `hex(...)`、island 和自定义阴影。仍是手写或上游外观的只剩几处：帧名输入框（上游紫边、圆角 4）、字体搜索行（手拼的 CommandInput）、透明色的棋盘格、两处 17px 宽的分隔线容器、帮助页的行、font_hint 的进度条。
 - **键盘焦点基本没接。** chrome 里没有一处用 `Popover::keyboard`、`DialogFocus` / `Dialog::keys`，也没有用 `focus::trap`。`Toggle` 和 `Swatch` 本身不进 Tab 顺序（design 里只有 `Button` 调了 `focus::control`），所以工具栏、属性面板里的选项、色块用键盘都够不到。Esc 现在靠 `board/keys.rs::escape` 清 `Pop`，不是焦点机制。
-- **功能面缺口集中在整块界面上**：库、搜索、命令面板、导出对话框、链接、统计、欢迎屏、偏好子菜单、激光笔、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和视图模式，以及大部分 toast。
+- **功能面缺口集中在整块界面上**：库、搜索、命令面板、导出对话框、链接、统计、欢迎屏、偏好子菜单、激光笔、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和查看模式，以及大部分 toast。
 - **Nucleo 用量**：ICONS.md / THIRD_PARTY.md 记的是 **87 / 100**，我按 ICONS.md 两张表重新数了一遍，也是 87 个不同的图标（`assets/icons` 73 个 + `assets/editor-icons` 独有的 14 个），**还剩 13 个名额**。09ce3edb 的提交说明写的是「89 of 100」，和文档对不上，以文档和重数结果为准。`assets/icons/excalidraw/` 里的 96 个上游图标不占 Nucleo 名额。
 - **文档已经过时**：whiteboard-excalidraw.md 第 8、128、143 行还写着「toolbars, panels, menus use upstream CSS values」「values in chrome/style.rs」，要改。`board/mod.rs` 的 `FIT_OFFSETS` 还按上游工具栏高度 44 算（注释写「ours at 8 + 44」），实际是 `TOOLBAR_H` = 40、`TOP_PADDING` = 0。
 
@@ -614,22 +614,22 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | 颜色选择器 | `ColorPicker/*`（`TopPicks`、`Picker`、`PickerColorList`、`ShadeList`、`CustomColorList`、`ColorInput`、`HotkeyLabel`、`keyboardNavHandlers.ts`） | `chrome/color_picker.rs`、`chrome/colors.rs` | 部分 | 部分 | 缺 | 已有：5 个常用色、触发器、5×3 调色板、明暗、常用自定义色、十六进制输入、快捷键（q…b、⇧1–5、1–5）。用到的组件是 `Swatch`、`Field::sized(Sm).invalid()`、`Popover::padded()`。**缺**：吸管（`EyeDropper.tsx`，快捷键 i，上游用浏览器 API；我们可以做「在画布上取色」：读渲染结果的像素）、常用色拖放（`TopPicksDnD`）、方向键和 Tab 导航（`colorPickerKeyNavHandler`）、十六进制无效时的错误文字（现在只变红边）。**手写残留**：透明色的棋盘格（8pt 格子，用 `alpha(foreground, .08)` 画），可以做成 `Swatch::none()` 放进 design（editor-icons 里已有 `swatch-none.svg`）；快捷键角标的黑白透明字画在颜色上，属于合理例外。色块尺寸 20 / 28 是写死的（Swatch 默认 22）。**焦点**：Swatch 不可聚焦；十六进制输入框能 Tab 到；弹层打开时焦点不进来 |
 | 字体选择器 | `FontPicker/*`（`FontPickerList`、`FontPickerTrigger`、`keyboardNavHandlers.ts`、`fontTopPicksDnD.ts`），`QuickSearch.tsx`、`ScrollableList.tsx` | `chrome/properties.rs` 的 `font_picker`、`font_list_key` | 部分 | 部分 | 部分 | 已有：3 个常用字体、触发器、搜索、「画布中的」和「可用字体」两组、悬停预览、↑ ↓ ↩ Esc、旧字体标 `Badge::destructive`。**缺**：常用字体拖放。**手写**：搜索行是照 shadcn CommandInput 手拼的（`h 36 / px 12 / border_b`），「未找到字体」的空状态也是手写的。应该在 design 里加 `Command`（`CommandInput` / `CommandList` / `CommandGroup` / `CommandItem` / `CommandEmpty`），把这里改成用它；命令面板和搜索侧栏也会用到。列表没有用 `Popover::fit`，字体多了会溢出（目前 7 个，没问题）。**焦点**：搜索框自动聚焦，方向键在列表里走，关上后 `refocus` 回到画板。这属于 FOCUS.md 说的「边打字边选」的菜单，不该用 `Popover::keyboard`；但触发器是 Toggle，Tab 不到 |
 | 端点图标选择器 | `IconPicker.tsx` | `chrome/properties.rs` 的 `arrowhead_picker` | 部分 | 已用设计组件 | 缺 | 4 列 ghost `Toggle` 网格，「更多选项」用 ghost `Button` 加 `icon_end`，基数一组用 `MenuLabel`（放在非菜单的 Popover 里不太合适，改用 `legend()` 或者 `Label`）。**缺**：上游选项上的字母键（q w e r / a s d f z）只画了角标，按了不生效（文件头写着「no letter keys」），也没有方向键导航。「更多选项」的展开状态存在 thread_local `MORE` 里。上游这里用的是 Collapsible；design 里没有 Collapsible，用 ghost Button 凑合也可以 |
-| 主菜单 | `main-menu/MainMenu.tsx`、`DefaultItems.tsx`、`dropdownMenu/*`（`DropdownMenuSub`），excalidraw-app 的 `AppMainMenu.tsx` | `chrome/menu.rs` | 部分 | 已用设计组件 | 部分 | 触发器是 `Button::ghost(..).has_popup().selected(open)`，在 Tab 顺序里；菜单是 `Popover::menu` + `MenuItem` + `MenuLabel` + 内嵌的画布背景选择器。现在只有 帮助、重置画布、画布背景。**缺**：打开（LoadScene，带覆盖确认）、保存到文件 / 另存为（`.excalidraw`）、导出图片（打开 ImageExportDialog）、命令面板、搜索、**偏好设置子菜单**（excalidraw-app 有：工具锁、对象吸附、网格、禅模式、视图模式、小地图、元素属性、箭头绑定、中点吸附、显示提示、框选模式、输入设备）。偏好子菜单用 `MenuItem::submenu(true).opens(..)`、`Popover::submenu().keyboard(..)` 和 `MenuItem::switch(on)`，图标用现成的 `settings-gear`（Nucleo Gear3，不新增）。主题切换和社交链接不做（主题跟着应用走）。**焦点**：菜单没加 `.keyboard(..)`，用键盘打开后焦点不进菜单，方向键也不能用 |
-| 右键菜单 | `ContextMenu.tsx`，`App.getContextMenuItems` | `chrome/context_menu.rs` | 部分 | 已用设计组件 | 缺 | 外观：`Popover::menu` + `MenuItem`（快捷键、删除标红、开关项打勾），分隔线会折叠，顺序和上游一致。**缺的项**：「添加到库」、「链接…」（`actionLink`）、「复制元素链接」、画布菜单里的 禅模式 / 视图模式 / 小地图 / 统计。`snap_to_window_with_margin(px(8.))` 改用 `design::menu::EDGE`。**焦点**：加 `.keyboard(\|_, cx\| …close_context_menu)`。注意：这个菜单是鼠标打开的，画板又不是 `Editor` / `TextField` 上下文，所以打开时菜单会拿走焦点，关上后要确认 `focus::restore` 能把焦点还给画板的 `FocusHandle`，否则 V / R 这些快捷键会失灵 |
+| 主菜单 | `main-menu/MainMenu.tsx`、`DefaultItems.tsx`、`dropdownMenu/*`（`DropdownMenuSub`），excalidraw-app 的 `AppMainMenu.tsx` | `chrome/menu.rs` | 部分 | 已用设计组件 | 部分 | 触发器是 `Button::ghost(..).has_popup().selected(open)`，在 Tab 顺序里；菜单是 `Popover::menu` + `MenuItem` + `MenuLabel` + 内嵌的画布背景选择器。现在只有 帮助、重置画布、画布背景。**缺**：打开（LoadScene，带覆盖确认）、保存到文件 / 另存为（`.excalidraw`）、导出图片（打开 ImageExportDialog）、命令面板、搜索、**偏好设置子菜单**（excalidraw-app 有：工具锁、对象吸附、网格、禅模式、查看模式、小地图、元素属性、箭头绑定、中点吸附、显示提示、框选模式、输入设备）。偏好子菜单用 `MenuItem::submenu(true).opens(..)`、`Popover::submenu().keyboard(..)` 和 `MenuItem::switch(on)`，图标用现成的 `settings-gear`（Nucleo Gear3，不新增）。主题切换和社交链接不做（主题跟着应用走）。**焦点**：菜单没加 `.keyboard(..)`，用键盘打开后焦点不进菜单，方向键也不能用 |
+| 右键菜单 | `ContextMenu.tsx`，`App.getContextMenuItems` | `chrome/context_menu.rs` | 部分 | 已用设计组件 | 缺 | 外观：`Popover::menu` + `MenuItem`（快捷键、删除标红、开关项打勾），分隔线会折叠，顺序和上游一致。**缺的项**：「添加到库」、「链接…」（`actionLink`）、「复制元素链接」、画布菜单里的 禅模式 / 查看模式 / 小地图 / 统计。`snap_to_window_with_margin(px(8.))` 改用 `design::menu::EDGE`。**焦点**：加 `.keyboard(\|_, cx\| …close_context_menu)`。注意：这个菜单是鼠标打开的，画板又不是 `Editor` / `TextField` 上下文，所以打开时菜单会拿走焦点，关上后要确认 `focus::restore` 能把焦点还给画板的 `FocusHandle`，否则 V / R 这些快捷键会失灵 |
 | 帮助对话框 | `HelpDialog.tsx`、`Dialog.tsx`、`Modal.tsx` | `chrome/help.rs` 的 `render` | 已有 | 部分 | 缺 | 用 `Dialog::new().closable()`、`scrim()`、`Card`、`Separator`、`Kbd`、`scroll::bar`；分三组，宽窗口两栏。上游头部的文档 / 博客 / GitHub / YouTube 链接是有意省掉的。**手写**：每一行是手排的（`min_h 36`、`px 12`、`py 6`），可以用 `design::Item::new(label).child(keys)`；`modal()` 自己写了一套 scrim、deferred 和阻止冒泡，最好收进 design（比如 `Dialog::modal()` 或者 `scrim().dialog(..)`）。宽度 960 是写死的。**焦点**：没用 `DialogFocus`，也没调 `.keys(..)`：打开后焦点还在画板上，Tab 会跑出对话框，Esc 是靠画板的 escape 关掉的。应该在 BoardView（或 ChromeView）里放一个 `DialogFocus`，每帧 `sync(help_open \|\| clear_open)`，再接 `.keys(&focus, esc, None)`（写法参照 `docinfo.rs:135`、`app.rs:2354`） |
 | 确认对话框：清除画布 | `ConfirmDialog.tsx`、`ActiveConfirmDialog.tsx`，`actionClearCanvas` | `chrome/help.rs` 的 `clear_canvas` | 已有 | 已用设计组件 | 缺 | `Dialog::alert` + outline 的「取消」+ destructive 的「确定」；点外面不关（ad71d0c8）。**焦点**：缺 `.keys(..)` 和焦点圈定。按 ad71d0c8 的约定（Radix AlertDialog：危险操作的确认框里焦点在「取消」上，↩ 等于取消），「取消」要 `.autofocus()`，Esc 等于取消 |
-| 确认对话框：覆盖场景 | `OverwriteConfirm/*` | 无 | 缺 | 无 | 缺 | 等「打开 .excalidraw」做出来才需要。用 `Dialog::alert`：outline「取消」+ destructive「替换」；上游另有「先导出」「保存到磁盘」两个次要操作，用 outline Button |
+| 确认对话框：覆盖场景 | `OverwriteConfirm/*` | `export.rs` `render_confirm` | 有 | `Dialog::alert` | 有 | P5：取消 / destructive「从文件加载」，次要操作「另存为…」「导出图片…」用 ghost Button |
 | 命令面板 | `CommandPalette/*`（`defaultCommandPaletteItems.ts`） | 无 | 缺 | 无 | 缺 | 全局快捷键 ⌘/（上游还有 ⌘⇧P）。用 `Dialog` 加上面提议的 `Command`：顶部是输入框，下面按组列出所有 BoardAction 和工具，右侧用 `KbdGroup` 显示快捷键，↑ ↓ ↩，Esc 关闭。焦点用 `DialogFocus`，再由输入框接管键盘。应用级的搜索 `src/search.rs`（Dialog + 输入 + 列表）可以参考。图标可以考虑 Nucleo 的 Command（⌘ 符号），会占 1 个名额，不加也行，菜单项不一定要图标 |
 | 库侧栏 | `LibraryMenu*.tsx`、`LibraryUnit.tsx`、`Sidebar/*`、`DefaultSidebar.tsx`、`PublishLibrary.tsx` | 无 | 缺 | 无 | 缺 | 本地功能：添加到库（右键菜单）、网格浏览、拖到画布或点击插入、多选后删除 / 导出、导入和导出 `.excalidrawlib`、可固定在侧边。**不做**：浏览 libraries.excalidraw.com、发布库（都要联网）。design 里缺 **Sheet / Sidebar**（右侧停靠的面板：头部带标题、Tab、关闭按钮）。可以先用 `Card` 外观（`shadow::frame()`）加 `Segmented`（当 Tab）加 ghost `Button` 拼出来，以后再抽成 design 组件。库里每个单元是带悬停和勾选的方块（勾选用 `Checkbox`）。图标：Nucleo 里找 Book / BookOpen 一类（新增 1 个）。侧栏触发按钮放在右上角，用 `Button::ghost` 加图标，挂在单项的 `Toolbar` 里（和主菜单按钮一样） |
 | 搜索侧栏 | `SearchMenu.tsx` | 无 | 缺 | 无 | 缺 | 快捷键 ⌘F，在画布文字和画框名里搜，↑ ↓ / ↩ 跳到下一个匹配并定位，画布上高亮匹配（overlay.rs 头注释写了没有 search highlights）。和库侧栏共用 Sheet，加一个 `Field`（带 search 图标，Nucleo Magnifier，已在册）、结果列表（`MenuItem`，带说明行）和计数。焦点：打开时输入框自动聚焦；Esc 先清空，再按一次关闭 |
-| 图片导出对话框 | `ImageExportDialog.tsx` | 无（右键菜单只有「复制为 PNG / SVG」） | 缺 | 无 | 缺 | 上游内容：预览图、文件名、仅导出选中、背景、深色、嵌入场景、缩放 1× / 2× / 3×、导出 PNG / SVG / 复制到剪贴板。用 `Dialog`（宽版），预览放在 `Card` 里，开关用 `Item` + `Switch`，缩放用 `Segmented::of`，文件名用 `Field`，底部按钮用 primary / outline。导出图标用 `export`（Nucleo FileExport，已在册）。焦点：`DialogFocus`，主按钮 `.autofocus()` |
-| JSON 导出对话框 | `JSONExportDialog.tsx` | 无 | 缺 | 无 | 缺 | 上游是两张卡片：「保存到磁盘」和「excalidraw+」（后者联网，不做）。只剩一个选项，可以不做对话框，主菜单直接放「保存为 .excalidraw…」，走系统的保存面板 |
+| 图片导出对话框 | `ImageExportDialog.tsx` | `chrome/export.rs` | 有 | `Dialog` 宽版、`Field`、`Switch`、`Segmented`、`Button` | 有 | P5：左边预览，右边文件名、仅导出所选、背景、深色、嵌入场景、1× / 2× / 3×、PNG / SVG / 复制；只选中一个画框时只导出这个画框 |
+| JSON 导出对话框 | `JSONExportDialog.tsx` | 主菜单「另存为…」直接走系统保存面板 | 有 | — | 有 | P5：照建议不做对话框 |
 | 元素链接对话框 | `ElementLinkDialog.tsx` | 无 | 缺 | 无 | 缺 | 用法：选中一个元素作为链接目标，然后「确定」。用一个不阻挡画布的 `Popover::padded()` 放在画布上方中间，里面是 `Field`（显示链接）+ outline「取消」/ primary「确定」。焦点：Esc 取消 |
 | 超链接弹出层 | `hyperlink/Hyperlink.tsx` | 无（文件头写着 Pen pressure toggles, link buttons, link dialogs and element link icons are absent） | 缺 | 无 | 缺 | 选中带链接的元素后，在它上方浮一个小框：查看态显示链接文字、编辑按钮、移除按钮；编辑态是一个输入框。用 `Popover`（浮动工具条的样子：`Toolbar`），里面是 `Field::sized(Sm)` 和 ghost `Button`（图标 `link` 用 editor-icons 里的 Nucleo Link，已计数；「移除链接」需要 Nucleo 的 LinkSlash 一类，新增 1 个）。元素角上的链接小图标是画布标记，不属于 chrome。快捷键 ⌘K。焦点：编辑时输入框聚焦，↩ 保存，Esc 取消 |
 | 缩放控件 | `footer/Footer.tsx`、`Actions.tsx` 的 `ZoomActions` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | `Toolbar` + ghost Button（sm）：减号、百分比（56 宽，点了重置）、加号，提示在上方。Button 自带 `focus::control`，能 Tab 到。上游的小地图开关不做（小地图也没有） |
 | 撤销 / 重做控件 | `Actions.tsx` 的 `UndoRedoActions` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | 不能用时 `disabled`，禁用的按钮会退出 Tab 顺序（照 design 的规则） |
 | 帮助按钮 | `HelpButton.tsx` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | `has_popup().selected(open)`。对话框接上焦点后，关闭时焦点要回到这个按钮（`Scope` 会还给来处） |
-| 禅模式 / 视图模式退出按钮 | `Actions.tsx` 的 `ExitZenModeButton`、`Footer.tsx`，视图模式 | 无 | 缺 | 无 | 缺 | 两种模式本身都没有（文件头写着 Omit … zen/view mode）。做的话，退出按钮用 `Button::outline` 带文字，放在底部中间 |
+| 禅模式 / 查看模式退出按钮 | `Actions.tsx` 的 `ExitZenModeButton`、`Footer.tsx`，查看模式 | 无 | 缺 | 无 | 缺 | 两种模式本身都没有（文件头写着 Omit … zen/view mode）。做的话，退出按钮用 `Button::outline` 带文字，放在底部中间 |
 | Toast | `Toast.tsx`（`appState.toast`） | 借用 Workspace 的 `design::Toast`，经 `BoardEvent::Toast`（`editor/board.rs:99`） | 部分 | 已用设计组件 | 已接 | 通道已经是 design 的 Sonner 式 toast，Esc 和焦点 design 都处理好了。但目前只有一条消息（「中文手写字体还没下载好…」）。上游的提示还有：已复制样式、已复制为 PNG / SVG、已添加到库、粘贴或文件出错（`errorMessage` 和 `ErrorDialog`）、导出完成等，要逐个补上 `cx.emit(BoardEvent::Toast(..))`。错误类建议加 `ToastTone::Error`（现在 `BoardEvent::Toast` 只能发 Info） |
 | 欢迎屏 | `welcome-screen/*`（`WelcomeScreen.Center`、`Hints`） | 无 | 缺 | 无 | 缺 | 画布为空时显示：中间是 logo 和几个入口（打开、帮助、协作），周围是手绘箭头指向菜单、工具栏和帮助的提示。用我们的风格做：中间一列 `muted-foreground` 文字加 `Kbd`，入口用 ghost `Button` 带文字，不用手绘箭头和 logo。协作入口不做。焦点：入口是 Button，自动在 Tab 顺序里 |
 | 统计面板 | `Stats/*`（`DragInput`、`Collapsible`、`Dimension`、`Angle`、`FontSize`、`Position`、`CanvasGrid`） | 无 | 缺 | 无 | 缺 | 快捷键 ⌥/，右键菜单里有「统计」项，显示在右上角。内容：场景元素数、画布尺寸；选中时显示 X / Y / 宽 / 高 / 角度 / 字号，可以拖动改数值或直接输入。design 里缺**数字输入**（拖动改值的 DragInput / NumberField）和 **Collapsible**。外框用 `Popover::padded()` 或者 `Card`；数字框可以先用 `Field::sized(Sm)` 加一个拖动区域拼。图标可以不用 |
@@ -690,7 +690,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 ### 4. 图标（Nucleo）
 
 - 现状：**已用 87 / 100**（ICONS.md 第 21、143 行，THIRD_PARTY.md 第 824 行；我按两张表重数过，一致），**剩 13 个**。09ce3edb 说明里的「89」是错的。增删图标时要同时改 THIRD_PARTY.md 的数量和清单（见 CLAUDE.md）。
-- 可以直接复用、不新增的：`settings-gear`（偏好设置）、`export`（导出图片）、`lock` / `lock-open`（解锁弹层）、`search`（搜索）、`eye`（视图模式）、`expand`（禅模式）、`view-grid`（网格）、`keyboard`（快捷键）、`copy`、`bin`、`x`、`info`、`circle-question`、editor-icons 里的 `link`（Nucleo Link）、`image`、`type`。
+- 可以直接复用、不新增的：`settings-gear`（偏好设置）、`export`（导出图片）、`lock` / `lock-open`（解锁弹层）、`search`（搜索）、`eye`（查看模式）、`expand`（禅模式）、`view-grid`（网格）、`keyboard`（快捷键）、`copy`、`bin`、`x`、`info`、`circle-question`、editor-icons 里的 `link`（Nucleo Link）、`image`、`type`。
 - 预计要新增的（候选名，**本机没有 nucleo-ui-outline-18 包，没有逐个核实**，实施时到 1.5.0 包里确认）：Book / BookOpen（库）、LinkSlash（移除链接）、Eyedropper（吸管）、Magnet（对象吸附，偏好菜单项要不要图标可以再定）、Command（命令面板，可选）、Download（保存到磁盘）、FolderOpen 类（打开）。如果 `folder-open.svg` 是项目自己画的，可以复用（THIRD_PARTY 第 826 行写的是项目绘制）。激光笔、嵌入、ArrowsRepeat 类（转换类型）在 Nucleo 里找不到合适的，就用 `assets/icons/excalidraw/` 里上游的图标（不占名额）。估计新增 5–7 个，名额够用。
 
 
@@ -700,18 +700,18 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 
 | 块 | 内容 | 主要上游文件 | 进度 |
 |---|---|---|---|
-| P1 快捷键和细节 | ⇧2 / ⇧3 改正；补绑 ⇧⌥C、⌥H / ⌥V、X、PgUp / PgDn；箭头工具下再按 A 循环类型；Q 解锁回到选择；⌘D 复制线条点、续接列表编号、拖动中不执行；删点后选前一点；方向键移动后重新绑定、按住只算一步；滚轮规则（⌘⇧ 纵向、中键、平移中忽略）和右键拖动平移；光标（move、grab、橡皮擦）；字号用基准字号判断；边角混合值；编辑中隐藏「编辑线条」；「移除画框」标签；多边形切换、压感栏；端点选择器字母键；帮助对话框补齐 | `App.tsx` onKeyDown / toggleLock、`App.wheel.ts`、`App.pan.ts`、`App.cursor.ts`、`actionCanvas.tsx`、`actionDuplicateSelection.tsx`、`actionDeleteSelected.tsx`、`actionProperties.tsx`、`actionLinearEditor.tsx`、`IconPicker.tsx`、`HelpDialog.tsx` | 未开始 |
-| P2 画布辅助 | 网格渲染；新建形状起点吸附；滚动条和「回到内容」；提示行和光标旁提示（含显示提示开关）；锁定元素的解锁浮钮；欢迎屏 | `staticScene.ts` strokeGrid、`scene/scrollbars.ts`、`HintViewer.tsx`、`CursorHint.tsx`、`UnlockPopup.tsx`、`welcome-screen/*` | 未开始 |
-| P3 文字工具 | `TextToolTarget`（端点、文本、容器、自由）；容器标签松开才提交；悬停提示；最内层居中优先；箭头端点文字；恢复自动宽度手柄；编辑框内快捷键；Alt 单击循环选择、Alt 拖动复制的细节；工具栏拖出便签；图片插入尺寸上限和拖入文本 | `App.textTool.ts`、`App.text.ts`、`App.arrowText.ts`、`textAutoResizeHandle.ts`、`textWysiwyg.tsx`、`App.selectionTool.ts`、`App.duplicate.ts`、`App.toolDrag.ts` | 未开始 |
-| P4 互通 | `lockedMultiSelections`；嵌入画板存画布背景和网格（DocxXML 规范写法进 all-blocks.xml）；只改 appState 也触发保存；复制和导出时把图片内联成 dataURL、粘贴进来的 dataURL 转存 `.assets`；SVG 图片显示；excalidraw.com 真实导出的 fixture 和往返测试；画板 JSON 粘进正文生成画板块；撤销历史在同一次运行里跨开关保留 | `appState.ts`、`data/json.ts`、`data/restore.ts`、`clipboard.ts`、`App.clipboard.ts` | 未开始 |
-| P5 导出和文件 | 图片导出对话框（PNG / SVG、比例、背景、深色、嵌入场景、只导出选区、单个画框）；保存为 / 打开 `.excalidraw`（覆盖确认）；复制为 PNG / SVG 的 toast | `ImageExportDialog.tsx`、`scene/export.ts`、`data/index.ts`、`actionExport.tsx`、`OverwriteConfirm/*` | 未开始 |
-| P6 链接 | 元素链接图标、悬停弹层、点击打开、⌘K 编辑、链接到元素、复制元素链接（换成应用内链接） | `hyperlink/*`、`actionLink.tsx`、`elementLink.ts`、`actionElementLink.ts`、`ElementLinkDialog.tsx` | 未开始 |
-| P7 W 包裹和类型转换 | W 包进 / 拆出容器（core + fuzz）；Tab 类型转换弹层（形状族、线条族含转肘形） | `App.wrap.ts`、`actionToggleWrap.ts`、`ConvertElementTypePopup.tsx`、`actionToggleShapeSwitch.tsx` | 未开始 |
-| P8 新工具 | 激光笔（K）；油漆桶；吸管（I / ⌥ / ⇧S / ⇧G）；网页嵌入（工具、链接校验、占位卡片）；自动形状（⇧X，`convertToShape`）；真实笔压 | `laserTrails.ts`、`animatedTrail.ts`、`App.bucketFill.ts`、`EyeDropper.tsx`、`embeddable.ts`、`convertToShape.ts`、`App.drawshape.ts` | 未开始 |
-| P9 模式和面板 | 禅模式（⌥Z）、视图模式（⌥R）；主菜单「偏好设置」子菜单（工具锁、吸附、网格、箭头绑定、中点吸附、显示提示、框选模式）；统计面板（⌥/，可编辑位置、尺寸、角度、字号、网格步长） | `actionToggleZenMode.tsx`、`actionToggleViewMode.tsx`、`main-menu/DefaultItems.tsx`、`Stats/*` | 未开始 |
-| P10 搜索、命令面板、库 | 画布搜索（⌘F，高亮和上下跳转）；命令面板（⌘/ 和 ⌘⇧P）；本地库（侧栏、添加到库、拖到画布、`.excalidrawlib` 导入导出） | `SearchMenu.tsx`、`CommandPalette/*`、`data/library.ts`、`LibraryMenu*.tsx`、`actionAddToLibrary.ts` | 未开始 |
-| P11 外围界面焦点和收尾 | 工具栏和属性面板的键盘焦点（Toggle、Swatch、Slider）；菜单 `Popover::keyboard`；帮助、清除确认等对话框接 Dialog 焦点圈定；颜色选择器方向键和 Tab、十六进制提示、常用色拖放；画框名输入框、字体搜索行等剩下的手写部分换设计组件；toast 补齐 | `ColorPicker/*`、`TopPicksDnD/*` | 未开始 |
-| P12 粘贴成图表和 Mermaid | 表格（TSV）粘贴成图表；Mermaid 流程图粘贴成元素 | `charts/*`、`PasteChartDialog.tsx`、`mermaid.ts` | 未开始 |
+| P1 快捷键和细节 | ⇧2 / ⇧3 改正；补绑 ⇧⌥C、⌥H / ⌥V、X、PgUp / PgDn；箭头工具下再按 A 循环类型；Q 解锁回到选择；⌘D 复制线条点、续接列表编号、拖动中不执行；删点后选前一点；方向键移动后重新绑定、按住只算一步；滚轮规则（⌘⇧ 纵向、中键、平移中忽略）和右键拖动平移；光标（move、grab、橡皮擦）；字号用基准字号判断；边角混合值；编辑中隐藏「编辑线条」；「移除画框」标签；多边形切换、压感栏；端点选择器字母键；帮助对话框补齐 | `App.tsx` onKeyDown / toggleLock、`App.wheel.ts`、`App.pan.ts`、`App.cursor.ts`、`actionCanvas.tsx`、`actionDuplicateSelection.tsx`、`actionDeleteSelected.tsx`、`actionProperties.tsx`、`actionLinearEditor.tsx`、`IconPicker.tsx`、`HelpDialog.tsx` | 已完成（f9dd52ea） |
+| P2 画布辅助 | 网格渲染；新建形状起点吸附；滚动条和「回到内容」；提示行和光标旁提示（含显示提示开关）；锁定元素的解锁浮钮；欢迎屏 | `staticScene.ts` strokeGrid、`scene/scrollbars.ts`、`HintViewer.tsx`、`CursorHint.tsx`、`UnlockPopup.tsx`、`welcome-screen/*` | 已完成（24c355b2） |
+| P3 文字工具 | `TextToolTarget`（端点、文本、容器、自由）；容器标签松开才提交；悬停提示；最内层居中优先；箭头端点文字；恢复自动宽度手柄；编辑框内快捷键；Alt 单击循环选择、Alt 拖动复制的细节；工具栏拖出便签；图片插入尺寸上限和拖入文本 | `App.textTool.ts`、`App.text.ts`、`App.arrowText.ts`、`textAutoResizeHandle.ts`、`textWysiwyg.tsx`、`App.selectionTool.ts`、`App.duplicate.ts`、`App.toolDrag.ts` | 已完成（a78aa61a） |
+| P4 互通 | `lockedMultiSelections`；嵌入画板存画布背景和网格（DocxXML 规范写法进 all-blocks.xml）；只改 appState 也触发保存；复制和导出时把图片内联成 dataURL、粘贴进来的 dataURL 转存 `.assets`；SVG 图片显示；excalidraw.com 真实导出的 fixture 和往返测试；画板 JSON 粘进正文生成画板块；撤销历史在同一次运行里跨开关保留 | `appState.ts`、`data/json.ts`、`data/restore.ts`、`clipboard.ts`、`App.clipboard.ts` | 已完成 |
+| P5 导出和文件 | 图片导出对话框（PNG / SVG、比例、背景、深色、嵌入场景、只导出选区、单个画框）；保存为 / 打开 `.excalidraw`（覆盖确认）；复制为 PNG / SVG 的 toast | `ImageExportDialog.tsx`、`scene/export.ts`、`data/index.ts`、`actionExport.tsx`、`OverwriteConfirm/*` | 已完成 |
+| P6 链接 | 元素链接图标、悬停弹层、点击打开、⌘K 编辑、链接到元素、复制元素链接（换成应用内链接） | `hyperlink/*`、`actionLink.tsx`、`elementLink.ts`、`actionElementLink.ts`、`ElementLinkDialog.tsx` | 已完成（9c9ee2a9） |
+| P7 W 包裹和类型转换 | W 包进 / 拆出容器（core + fuzz）；Tab 类型转换弹层（形状族、线条族含转肘形） | `App.wrap.ts`、`actionToggleWrap.ts`、`ConvertElementTypePopup.tsx`、`actionToggleShapeSwitch.tsx` | 已完成（877246c0） |
+| P8 新工具 | 激光笔（K）；油漆桶；吸管（I / ⌥ / ⇧S / ⇧G）；网页嵌入（工具、链接校验、占位卡片）；自动形状（⇧X，`convertToShape`）；真实笔压 | `laserTrails.ts`、`animatedTrail.ts`、`App.bucketFill.ts`、`EyeDropper.tsx`、`embeddable.ts`、`convertToShape.ts`、`App.drawshape.ts` | 已完成（83995576、e962f7f8） |
+| P9 模式和面板 | 禅模式（⌥Z）、查看模式（⌥R）；主菜单「偏好设置」子菜单（工具锁、吸附、网格、箭头绑定、中点吸附、显示提示、框选模式）；统计面板（⌥/，可编辑位置、尺寸、角度、字号、网格步长） | `actionToggleZenMode.tsx`、`actionToggleViewMode.tsx`、`main-menu/DefaultItems.tsx`、`Stats/*` | 已完成（c68d8ac4） |
+| P10 搜索、命令面板、库 | 画布搜索（⌘F，高亮和上下跳转）；命令面板（⌘/ 和 ⌘⇧P）；本地库（侧栏、添加到库、拖到画布、`.excalidrawlib` 导入导出） | `SearchMenu.tsx`、`CommandPalette/*`、`data/library.ts`、`LibraryMenu*.tsx`、`actionAddToLibrary.ts` | 已完成（d479c097、d7deeadf） |
+| P11 外围界面焦点和收尾 | 工具栏和属性面板的键盘焦点（Toggle、Swatch、Slider）；菜单 `Popover::keyboard`；帮助、清除确认等对话框接 Dialog 焦点圈定；颜色选择器方向键和 Tab、十六进制提示、常用色拖放；画框名输入框、字体搜索行等剩下的手写部分换设计组件；toast 补齐 | `ColorPicker/*`、`TopPicksDnD/*` | 已完成（50801abf） |
+| P12 粘贴成图表和 Mermaid | 表格（TSV）粘贴成图表；Mermaid 流程图粘贴成元素 | `charts/*`、`PasteChartDialog.tsx`、`mermaid.ts` | 已完成（bd585cf8） |
 
 ## 六、用户的决定（2026-12-03）
 
