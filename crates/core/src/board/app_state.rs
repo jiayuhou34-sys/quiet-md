@@ -339,18 +339,19 @@ pub const APP_STATE_STORAGE_CONF: &[(&str, StorageConf)] = &[
 pub fn storage_conf(key: &str) -> Option<StorageConf> { APP_STATE_STORAGE_CONF.iter().find(|(k, _)| *k == key).map(|(_, c)| *c) }
 
 impl AppState {
-    /// `cleanAppStateForExport`, as far as our files carry it (see
-    /// `restore::ExportedAppState`).
+    /// `cleanAppStateForExport` (see `restore::ExportedAppState`).
     pub fn for_export(&self) -> super::restore::ExportedAppState {
         super::restore::ExportedAppState {
             view_background_color: self.view_background_color.clone(),
             grid_size: self.grid_size, grid_step: self.grid_step, grid_mode_enabled: self.grid_mode_enabled,
+            locked_multi_selections: self.locked_multi_selections.clone(),
         }
     }
     /// Takes over the fields a file carries.
     pub fn apply_exported(&mut self, e: &super::restore::ExportedAppState) {
         self.view_background_color = e.view_background_color.clone();
         (self.grid_size, self.grid_step, self.grid_mode_enabled) = (e.grid_size, e.grid_step, e.grid_mode_enabled);
+        self.locked_multi_selections = e.locked_multi_selections.clone();
     }
     /// `isEraserActive`.
     pub fn is_eraser_active(&self) -> bool { self.active_tool.ty == ToolType::Eraser }
