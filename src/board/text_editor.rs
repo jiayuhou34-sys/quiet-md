@@ -228,6 +228,23 @@ fn hand_over(me: &mut BoardView, ev: &MouseDownEvent, window: &mut Window, cx: &
     super::tools::selection::down_handed_over(me, p, super::canvas::Mods::of(&ev.modifiers), &id, cx);
 }
 
+thread_local! {
+    /// The modifiers of the last key pressed (a keystroke interceptor, which runs before the
+    /// bindings: `Window::modifiers` only follows modifier and mouse events).
+    static LAST_KEY_MODS: std::cell::Cell<Modifiers> = std::cell::Cell::default();
+}
+
+/// Starts recording `LAST_KEY_MODS` (once).
+pub fn watch_keys(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, _, _| LAST_KEY_MODS.with(|m| m.set(ev.keystroke.modifiers))).detach();
+}
+
+/// The key that brought an action is upstream's `CtrlOrCmd` + a key, without ⌥.
+fn ctrl_or_cmd(_: &Window) -> bool {
+    let m = LAST_KEY_MODS.with(|m| m.get());
+    (if cfg!(target_os = "macos") { m.platform } else { m.control }) && !m.alt
+}
+
 /// The field, placed over the text (relative to the board view, which the
 /// canvas fills).
 pub fn element(me: &BoardView, window: &Window, cx: &mut Context<BoardView>) -> Option<AnyElement> {
@@ -237,12 +254,14 @@ pub fn element(me: &BoardView, window: &Window, cx: &mut Context<BoardView>) -> 
     Some(div().key_context("BoardText").absolute().left(at.x).top(at.y).w(w).min_h(px(l.height as f32 * l.placement.zoom as f32))
         .capture_any_mouse_down(cx.listener(|me, ev: &MouseDownEvent, window, cx| if ev.button == MouseButton::Left { hand_over(me, ev, window, cx) }))
         // ⌘] / ⌘[ and ⌘= / ⌘- / ⌘0 are also the window's (back / forward, the note's text size),
-        // bound without a context, which outranks `BoardText`'s: taken here, on their way down
-        .capture_action(cx.listener(|me, _: &crate::nav_history::GoForward, _, cx| { cx.stop_propagation(); indent_lines(me, false, cx) }))
-        .capture_action(cx.listener(|me, _: &crate::nav_history::GoBack, _, cx| { cx.stop_propagation(); indent_lines(me, true, cx) }))
-        .capture_action(cx.listener(|me, _: &crate::zoom::ZoomInText, w, cx| { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::zoom_in, w, cx) }))
-        .capture_action(cx.listener(|me, _: &crate::zoom::ZoomOutText, w, cx| { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::zoom_out, w, cx) }))
-        .capture_action(cx.listener(|me, _: &crate::zoom::ResetTextZoom, w, cx| { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::reset_zoom, w, cx) }))
+        // bound without a context, which outranks `BoardText`'s: taken here, on their way down, but
+        // only as upstream's CtrlOrCmd keys (back / forward are also alt-← / alt-→ off the Mac, and
+        // the keys can be changed in the settings): anything else goes on to the window
+        .capture_action(cx.listener(|me, _: &crate::nav_history::GoForward, w, cx| if ctrl_or_cmd(w) { cx.stop_propagation(); indent_lines(me, false, cx) }))
+        .capture_action(cx.listener(|me, _: &crate::nav_history::GoBack, w, cx| if ctrl_or_cmd(w) { cx.stop_propagation(); indent_lines(me, true, cx) }))
+        .capture_action(cx.listener(|me, _: &crate::zoom::ZoomInText, w, cx| if ctrl_or_cmd(w) { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::zoom_in, w, cx) }))
+        .capture_action(cx.listener(|me, _: &crate::zoom::ZoomOutText, w, cx| if ctrl_or_cmd(w) { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::zoom_out, w, cx) }))
+        .capture_action(cx.listener(|me, _: &crate::zoom::ResetTextZoom, w, cx| if ctrl_or_cmd(w) { cx.stop_propagation(); super::keys::text_zoom(me, super::viewport::reset_zoom, w, cx) }))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(div().flex().w_full().child(t.field.clone()))

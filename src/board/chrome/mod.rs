@@ -135,10 +135,6 @@ pub(crate) fn render(me: &BoardView, dialog: &design::DialogFocus, window: &mut 
         // the sidebar's trigger, top right over the stats (`DefaultSidebarTriggerTunnel`)
         .children(crate::board::library::trigger(me, cx))
         .children(stats::render(me, window, cx))
-        // view mode's way out (`ExitViewModeButton`, upstream's on phones only)
-        .when(me.app_state().view_mode_enabled, |d| d.child(div().absolute().top(px(style::TOP_PADDING + design::toolbar::TOOLBAR_PAD)).right(px(style::PADDING)).children(crate::devtools::anchor_probe("board-exit-view"))
-            .child(design::Button::outline("board-exit-view").sized(design::ButtonSize::Sm).label(crate::settings::tr("退出视图模式", "Exit view mode"))
-                .on_click(cx.listener(|me, _, window, cx| me.run(super::action::BoardAction::ToggleViewMode, window, cx))))))
         // after the top bar in the Tab order, as upstream's `WelcomeScreenCenterTunnel` in `LayerUI`
         .when_some(welcome::render(me, cx), |d, w| d.child(w))
         .child(controls::footer(me, cx))

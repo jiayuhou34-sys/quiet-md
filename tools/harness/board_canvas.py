@@ -5,8 +5,8 @@ library, read back from `board-state` log lines and screenshots:
 - The grid (⌘'): screenshots at 100%, zoomed in and out (no thin lines under 50%), light and dark.
 - A new shape starts at the snapped point: on the grid, and with 吸附至对象 (⌥S) on an edge
   of another shape (the snap lines show while hovering with the tool).
-- Scroll bars, a dragged scroll bar moving the view, and 滚动回到内容 when nothing is in view.
-- 显示提示 off by default (no hint line, no cursor hint); ticked in the main menu, the arrow
+- Scroll bars (off by default, as on excalidraw.com; the run sets `FDL_BOARD_SCROLL_BARS=1`), a dragged scroll bar moving the view, and 滚动回到内容 when nothing is in view.
+- 显示提示 off by default (no hint line, no cursor hint); ticked in the main menu's Preferences, the arrow
   tool's hint line and, with A again, the arrow type by the cursor, gone after 0.8 s.
 - A click on a locked shape floats 解除锁定 over it; clicked, the shape is unlocked and selected.
 
@@ -88,10 +88,14 @@ shot hints-off
 key v
 click 28 20
 wait 300
-row Show hints
+hoverrow Preferences
+wait 700
+row Toolbar hints
 wait 300
 shot menu-hints
 board-state hints-on
+click 1000 650
+wait 300
 key a
 move 610 500
 wait 200
@@ -163,7 +167,7 @@ def run(name, look, steps):
     (lib / "preferences.json").write_text(json.dumps({"appearance": look, "english": True, "seen_version": "9.9.9"}))
     (work / f"script-{name}.txt").write_text(script(steps))
     out = work / name
-    subprocess.run([sys.executable, str(here / "run.py"), str(work / f"script-{name}.txt"), str(lib), str(out)], check=True, timeout=300)
+    subprocess.run([sys.executable, str(here / "run.py"), str(work / f"script-{name}.txt"), str(lib), str(out)], check=True, timeout=300, env={**os.environ, "FDL_BOARD_SCROLL_BARS": "1"})
     return out, states((out / "log").read_text(errors="replace"))
 
 

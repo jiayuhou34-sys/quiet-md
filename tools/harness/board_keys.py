@@ -138,7 +138,7 @@ key a
 drag 500 450 800 450
 wait 300
 shot arrow-panel
-click 150 451
+click 150 471
 wait 300
 key e
 board-state head-e

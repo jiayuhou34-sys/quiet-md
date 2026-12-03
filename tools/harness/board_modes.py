@@ -1,7 +1,7 @@
 """The 画板's modes and panels, board-parity block P9 (docs/design/board-parity.md), in a
 disposable library, read back from `board-state` log lines and screenshots:
 
-- ⌥Z turns zen mode on and off; ⌥R view mode: a left drag there pans and moves nothing,
+- ⌥Z turns zen mode on and off; ⌥R view mode: a left drag there pans and moves nothing (the laser draws instead),
   the tool keys do nothing, the selection goes.
 - The right-click menu's 禅模式 turns zen mode on; its 退出禅模式 button turns it off.
 - 主菜单 › 偏好设置 opens its submenu; 显示提示 and 框选 › 相交 there switch, and a box that
@@ -48,8 +48,14 @@ wait 200
 board-state view-drag
 key r
 board-state view-r
+key k
+board-state view-k
+drag 600 500 700 560
+wait 200
+board-state view-laser
 key alt-r
 board-state view-off
+key v
 rclick 700 600
 wait 300
 shot canvas-menu
@@ -154,6 +160,8 @@ def main():
     check("view mode: a left drag pans", s["view-drag"]["scroll"] != s["view"]["scroll"])
     check("view mode: a left drag moves nothing", s["view-drag"]["last"] == s["view"]["last"] and s["view-drag"]["elements"] == s["view"]["elements"])
     check("view mode: R picks no tool", s["view-r"]["tool"] == s["view"]["tool"])
+    check("view mode: K picks the laser", s["view-k"]["tool"] == "Laser")
+    check("view mode: a laser drag neither pans nor draws", s["view-laser"]["scroll"] == s["view-k"]["scroll"] and s["view-laser"]["elements"] == s["view-k"]["elements"])
     check("⌥R again: view mode off", s["view-off"]["view"] == "false")
     check("the canvas menu's Zen mode turns it on", s["cm-zen"]["zen"] == "true")
     check("Exit zen mode turns it off", s["zen-exit"]["zen"] == "false")

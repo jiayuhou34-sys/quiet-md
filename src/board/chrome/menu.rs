@@ -141,7 +141,7 @@ fn preferences(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoElement 
         .child(check("board-pref-snap", tr("吸附至对象", "Snap to objects"), Some("Alt+S"), a.objects_snap_mode_enabled, BoardAction::ToggleSnap))
         .child(check("board-pref-grid", tr("切换网格显示", "Toggle grid"), Some("CtrlOrCmd+'"), a.grid_mode_enabled, BoardAction::ToggleGrid))
         .child(check("board-pref-zen", tr("禅模式", "Zen mode"), Some("Alt+Z"), a.zen_mode_enabled, BoardAction::ToggleZenMode))
-        .child(check("board-pref-view", tr("视图模式", "View mode"), Some("Alt+R"), a.view_mode_enabled, BoardAction::ToggleViewMode))
+        .child(check("board-pref-view", tr("查看模式", "View mode"), Some("Alt+R"), a.view_mode_enabled, BoardAction::ToggleViewMode))
         .child(check("board-pref-stats", tr("画布与形状属性", "Canvas & Shape properties"), Some("Alt+/"), a.stats.open, BoardAction::ToggleStats))
         .child(check("board-pref-binding", tr("箭头绑定", "Arrow binding"), None, a.binding_preference, BoardAction::ToggleArrowBinding))
         .child(check("board-pref-midpoint", tr("吸附到中点", "Snap to midpoints"), None, a.is_midpoint_snapping_enabled, BoardAction::ToggleMidpointSnapping))

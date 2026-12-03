@@ -25,6 +25,7 @@
 //!   origin board | origin window (the points of the mouse and file steps after it count from the open
 //!   画板's top-left corner, or again from the window's; no board open ends the run with exit code 3)
 //!   board-state <label> (logs the open 画板's tool, viewport, selection, line editor and menu, and its canvas aids) |
+//!   board-focus (logs the open 画板's tool, popup, dialogs and where the keys are) |
 //!   filedrag x y <path>[|<path>...] / filedrop x y / fileleave (files dragged in from the Finder) |
 //!   downat / dragat / upat / moveat <name> [fx fy] (down, dragto, up or move at `fx fy` of a tracked
 //!   control's or sidebar row's size from its top-left; default its middle)
@@ -592,14 +593,14 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 ws.update(cx, |ws, window, cx| priority::step(rest, ws, window, cx)).unwrap();
                 continue;
             }
-            // `board-state`: the open board's tool, popup, dialogs and where the keys are (for keyboard checks)
-            if cmd == "board-state" {
+            // `board-focus`: the open board's tool, popup, dialogs and where the keys are (for keyboard checks)
+            if cmd == "board-focus" {
                 let ws = handle.downcast::<crate::app::Workspace>().unwrap();
                 ws.update(cx, |ws, window, cx| {
                     if window.needs_draw() { window.draw(cx).clear(cx); }
                     match ws.editor.as_ref().and_then(|e| e.read(cx).board_view()) {
-                        Some(b) => eprintln!("devtools: board-state {}", crate::board::chrome::devtools_state(&b, window, cx)),
-                        None => eprintln!("devtools: board-state none"),
+                        Some(b) => eprintln!("devtools: board-focus {}", crate::board::chrome::devtools_state(&b, window, cx)),
+                        None => eprintln!("devtools: board-focus none"),
                     }
                 }).unwrap();
                 continue;

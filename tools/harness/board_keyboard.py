@@ -3,7 +3,7 @@
 Build with --release --features devtools, then run this file (FDL_BIN selects
 another build). Each theme runs once against a throwaway copy of lib_clean;
 screenshots land in the work folder printed at the end (or BOARD_KEYS_OUT).
-`board-state` logs the tool, the popup, the dialogs and where the keys are.
+`board-focus` logs the tool, the popup, the dialogs and where the keys are.
 
 1. Tab from the canvas reaches the main menu, the lock, then the tools (one
    stop); → and → again pick Rectangle, then Diamond (keys stay on the bar).
@@ -41,22 +41,22 @@ wait 300
 row Board
 wait 1200
 origin board
-board-state
+board-focus
 key tab
 key tab
 key tab
 wait 150
-board-state
+board-focus
 key right
 wait 150
-board-state
+board-focus
 key right
 wait 150
-board-state
+board-focus
 shot {t}-1-tools
 key escape
 wait 150
-board-state
+board-focus
 clip clear
 rclick 600 400
 wait 300
@@ -65,13 +65,13 @@ wait 100
 shot {t}-2-menu
 key enter
 wait 300
-board-state
+board-focus
 key v
 wait 100
-board-state
+board-focus
 key ?
 wait 400
-board-state
+board-focus
 key tab
 key tab
 key tab
@@ -81,24 +81,24 @@ key tab
 key tab
 key tab
 wait 150
-board-state
+board-focus
 shot {t}-3-help
 key escape
 wait 300
-board-state
+board-focus
 key r
 wait 300
 origin window
 click 457 158
 wait 400
-board-state
+board-focus
 key right
 wait 200
-board-state
+board-focus
 shot {t}-4-picker
 key tab
 wait 150
-board-state
+board-focus
 key tab
 wait 150
 type zz
@@ -106,10 +106,10 @@ wait 200
 shot {t}-5-hex-error
 key escape
 wait 150
-board-state
+board-focus
 key escape
 wait 300
-board-state
+board-focus
 key tab
 key tab
 key tab
@@ -134,36 +134,36 @@ key tab
 wait 150
 key left
 wait 200
-board-state
+board-focus
 shot {t}-6-opacity
 key escape
 wait 200
-board-state
+board-focus
 key r
 key tab
 key enter
 wait 300
-board-state
+board-focus
 key down
 wait 100
 shot {t}-7-main-menu
 key escape
 wait 300
-board-state
+board-focus
 key v
 wait 100
-board-state
+board-focus
 key cmd-delete
 wait 400
 shot {t}-8-clear
 key escape
 wait 300
-board-state
+board-focus
 """
 
 
 def states(log):
-    return [dict(kv.split("=", 1) for kv in l.split("board-state ", 1)[1].split()) for l in log.splitlines() if "devtools: board-state" in l]
+    return [dict(kv.split("=", 1) for kv in l.split("board-focus ", 1)[1].split()) for l in log.splitlines() if "devtools: board-focus" in l]
 
 
 def run(theme):

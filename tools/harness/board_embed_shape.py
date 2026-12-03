@@ -5,9 +5,9 @@ and screenshots:
 - A YouTube link pasted (the simulated clipboard) becomes a web embed at the pointer, 560 × 315,
   selected, drawn as a card (no page loads; nothing is clicked on it, so nothing opens).
 - A link that can't embed (a plain page) pastes as text, as upstream's.
-- ⇧X picks 绘制成形状; a rough rectangle drawn with it becomes a rectangle, not selected, the tool
+- ⇧X picks 画出形状; a rough rectangle drawn with it becomes a rectangle, not selected, the tool
   still on; a rough circle becomes an ellipse.
-- The 更多工具 menu lists 嵌入网页 and 绘制成形状 (⇧X). 嵌入网页 picked from it, an embed dragged
+- The 更多工具 menu lists 嵌入网页 and 画出形状 (⇧X). 嵌入网页 picked from it, an embed dragged
   out opens the link field; a link that can't embed is set all the same and the embed keeps
   upstream's gray placeholder with its link.
 - The same in the dark look.
