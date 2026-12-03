@@ -535,8 +535,8 @@ fn opacity(value: Option<f64>, fallback: f64, cx: &Context<BoardView>) -> Div {
         .child(legend(tr("透明度", "Opacity")).flex().justify_between().child(div().child(format!("{}", v.round() as i64))))
         .child(div().id("board-opacity").relative().w_full().py(px(2.))
         // the keys (Radix's, upstream's `<input type="range" step="10">`): a step of 10, each its own undo step
-        .child(design::Slider::new("board-opacity-slider", (v / 100.) as f32).mixed(value.is_none()).step(0.1)
-            .on_change({ let board = cx.entity().downgrade(); move |t, window, cx| { let _ = board.update(cx, |me, cx| me.run(BoardAction::Opacity((t * 100.).round() as f64), window, cx)); } }))
+        .child(design::Slider::new("board-opacity-slider", (v / 100.) as f32).mixed(value.is_none())
+            .keys(0.1, { let board = cx.entity().downgrade(); move |t, window, cx| { let _ = board.update(cx, |me, cx| me.run(BoardAction::Opacity((t * 100.).round() as f64), window, cx)); } }))
         .child(canvas(move |b, _, _| b1.set(b), |_, _, _, _| {}).absolute().inset_0())
         // one undo step per drag: the steps aren't captured till the release
         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, window, cx| { me.begin_slider(); set(ev.position.x, b2.get(), me, window, cx) }))

@@ -224,25 +224,20 @@ impl RenderOnce for Swatch {
 /// shadcn's `Slider`: a 6pt `muted` track, the part up to the value `primary`, a 16pt thumb
 /// (`background` on a `primary` hairline, shadow-sm) with a 4pt `ring/50` halo under the pointer
 /// and while the keyboard has it. It draws `value` (0–1); the caller turns presses and drags on it
-/// into a value. `mixed`: no value to show (a selection that differs), so no range. With
-/// `on_change` it is in the tab order and takes Radix's keys: ← ↓ and → ↑ a `step` down and up (⇧
-/// ten), PageDown / PageUp ten steps, Home and End the ends; `on_change` gets the new value.
+/// into a value. `mixed`: no value to show (a selection that differs), so no range. With `keys`
+/// it is in the tab order and takes Radix's keys.
 #[derive(IntoElement)]
-pub struct Slider { base: Stateful<Div>, value: f32, mixed: bool, disabled: bool, step: f32, on_change: Option<SliderChange> }
+pub struct Slider { base: Stateful<Div>, value: f32, mixed: bool, disabled: bool, keys: Option<(f32, SliderChange)> }
 /// What a slider's keys set it to (0–1).
 pub type SliderChange = std::rc::Rc<dyn Fn(f32, &mut Window, &mut App)>;
 element!(Slider);
 impl Slider {
-    pub fn new(id: impl Into<ElementId>, value: f32) -> Self { Slider { base: div().id(id), value: value.clamp(0., 1.), mixed: false, disabled: false, step: 0.01, on_change: None } }
+    pub fn new(id: impl Into<ElementId>, value: f32) -> Self { Slider { base: div().id(id), value: value.clamp(0., 1.), mixed: false, disabled: false, keys: None } }
     pub fn mixed(mut self, on: bool) -> Self { self.mixed = on; self }
     pub fn disabled(mut self, on: bool) -> Self { self.disabled = on; self }
     /// The keyboard (Radix's Slider): in the tab order, the ring round the thumb; ← ↓ and → ↑ move
     /// it by `step` (⇧ ten), Page Down / Up by ten steps, Home and End to the ends; `f` gets the new value.
-    pub fn keys(mut self, step: f32, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self { self.step = step; self.on_change = Some(std::rc::Rc::new(f)); self }
-    /// What one arrow key moves it by (of 0–1; Radix's `step` over its range), for `on_change`.
-    pub fn step(mut self, s: f32) -> Self { self.step = s; self }
-    /// `keys` with the step set apart (`step`, 0.01 by default).
-    pub fn on_change(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self { self.on_change = Some(std::rc::Rc::new(f)); self }
+    pub fn keys(mut self, step: f32, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self { self.keys = Some((step, std::rc::Rc::new(f))); self }
 }
 
 /// Where `key` moves a slider at `v` by `step` (0–1), or none for another key.
@@ -268,10 +263,10 @@ pub(crate) fn slider_key(key: &str, shift: bool, v: f32, step: f32) -> Option<f3
 pub const SLIDER_THUMB: f32 = 16.;
 impl RenderOnce for Slider {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (v, mixed, off, step) = (self.value, self.mixed, self.disabled, self.step);
+        let (v, mixed, off) = (self.value, self.mixed, self.disabled);
         // the keys: the box takes the focus, the thumb shows the ring
         let mut ringed = false;
-        if let (Some(f), false) = (self.on_change.take(), off) && let Some(id) = self.base.interactivity().element_id.clone() {
+        if let (Some((step, f)), false) = (self.keys.take(), off) && let Some(id) = self.base.interactivity().element_id.clone() {
             let h = super::focus::handle(&id, window, cx);
             ringed = super::focus::showing(&id, window, cx);
             self.base = self.base.track_focus(&h).key_context("Slider")

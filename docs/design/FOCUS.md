@@ -16,13 +16,13 @@
 - 外层的按键处理用掉了 ↩ / 空格（下拉里选中了一行）时调 `focus::eat_key_up`：同一下松键不再点到焦点所在的控件（GPUI 的键盘点击在松键时触发，否则刚关上的下拉又被点开）。
 - 外面有裁剪（`overflow_hidden`）的一排控件，裁剪框四周各让出 `focus::RING_W` 再用负外边距收回，位置不变、焦点环不被切（面包屑）。
 - 只负责画的控件（`Switch`、`Checkbox`、`Radio`）由调用方接点击的那一层拿焦点：用 `focus::focusable(div().id(…)…, 圆角)` 包起来，↩ / 空格就是点它，焦点环画在这一层外面。
-- 一组单选（`ToggleGroup`，照 Radix 的 RovingFocusGroup）只占一个 Tab 停靠点：按下的那个，没有就第一个。← → ↑ ↓ 在组内绕圈走，Home / End 到两头，↩ / 空格按下；`on_move` 的组（RadioGroup，画板工具栏）方向键走到哪个就选哪个。焦点句柄由组持有（`focus::control_with`）。
 
 ## 一组一个停靠点（`focus::Roving`）
 
 - Radix 的 roving focus（`RadioGroup`、`ToggleGroup`、`Tabs`）：整组只占一个 Tab 停靠点，Tab 进来落在选中的那个（没有选中的就第一个；组里有焦点时就是那个），← → ↑ ↓ 在组内移动（跳过禁用的，到头绕回），Home / End 到首尾。
 - `.picks()`：方向键落到哪个就选哪个（Tabs、RadioGroup 的自动激活）；不加时只移动焦点，↩ / 空格才选（ToggleGroup）。
 - 成员是组里的 `Segment` 和 `Focusable`（`.picked(选中)`、`.disabled(…)`、`.on_click(…)`：方向键选中时调用的就是这个点击）。
+- `design::ToggleGroup` 自带一层 `Roving`，它的 `Toggle` 是成员；`on_move` 等于 `.picks()`（工具栏、属性面板的选项组），没有 `on_move` 时 ↩ / 空格才按下。
 - `Segmented::named(id)` 自动套一层 `Roving::picks`（`Segmented::of` 已带）；没命名的 Segmented 每段各是一个停靠点。已接入：设置页的分段选择、版本历史的「全部 / 已命名」、组件库。设置页左侧的导航也是一组（`Roving::picks`）：↑ ↓ 直接换页。
 
 ## 滑杆（`Slider::keys`）
