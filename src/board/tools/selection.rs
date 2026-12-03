@@ -72,7 +72,7 @@ pub struct SelectGesture {
     /// The list markers the duplicates' texts were numbered on with (`hit.advancedListMarkers`).
     pub advances: Vec<ListMarkerAdvance>,
     /// When the press was (an embed's center click is a quick one).
-    pub pressed: std::time::Instant,
+    pub pressed: web_time::Instant,
 }
 
 fn ids(v: &[&Element]) -> Vec<String> { v.iter().map(|e| e.id.clone()).collect() }
@@ -136,7 +136,7 @@ fn gesture(me: &BoardView, p: [f64; 2], mods: Mods) -> SelectGesture {
         origin: p, origin_in_grid: get_grid_point(p[0], p[1], me.grid(mods)), drag_origin: p, with_cmd: mods.ctrl_or_cmd(), hit: None, all_hit: vec![], was_added: false,
         hit_common_bbox: hits_selection_box(me, p), resize: None, ds: DragState::new(&me.scene), dragged: false, box_select: false, rect: None,
         duplicated: false, snap: SnapCache::default(), linear_drag: false, block_dragging: false, arrow_label: false, crop_last: [0., 0.],
-        cycle: None, edited_text: None, advances: vec![], pressed: std::time::Instant::now(),
+        cycle: None, edited_text: None, advances: vec![], pressed: web_time::Instant::now(),
     }
 }
 
