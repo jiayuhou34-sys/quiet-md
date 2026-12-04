@@ -92,6 +92,19 @@ impl Device {
         sync(&self.folder(), remote, &self.state, &o)
     }
     fn sync(&self, remote: &FakeRemote) -> Outcome { self.sync_with(remote, |_| {}).unwrap() }
+    /// A sync with conflicts recorded, progress heard or a stop asked (borrowed from the test).
+    fn sync_heard(&self, remote: &FakeRemote, record: Option<&dyn Fn(&Found) -> Result<()>>, on_file: Option<&dyn Fn(u64, u64)>, stop: Option<&dyn Fn() -> bool>) -> Result<Outcome> {
+        if !self.state.join(STATE).fs_exists() { State::new("o/r", "main").save(&self.state).unwrap() }
+        let copy = |p: &str| copy_name(self.name, p);
+        let message = |paths: &[String]| format!("{} ({})", titles(paths).join("、"), self.name);
+        let mut o = Options::new(&copy, &message);
+        o.merger = &KeepBoth;
+        o.first = First::Merge;
+        o.record_conflict = record;
+        o.on_file = on_file;
+        o.stop = stop;
+        sync(&self.folder(), remote, &self.state, &o)
+    }
 }
 
 impl Drop for Device {
@@ -701,4 +714,46 @@ fn merged_sync(d: &Device, r: &FakeRemote, seed: u64) {
         let doc = crate::docxml::parse(&s).unwrap_or_else(|e| panic!("seed {seed}: {p} of {}: {e}", d.name));
         assert_eq!(crate::docxml::serialize(&doc), s, "seed {seed}: {p} of {} does not round-trip", d.name);
     }
+}
+
+#[test]
+fn the_marker_is_the_librarys_and_never_a_conflict() {
+    let (r, a, b) = (FakeRemote::new(), Device::new("MacBook"), Device::new("Chrome"));
+    a.write(".quiet/format.json", "{\"format\":6,\"id\":\"lib-a\"}");
+    a.write("周报.xml", "1");
+    a.sync(&r);
+    // Quiet opened b's folder before the library came and made a marker of its own.
+    b.write(".quiet/format.json", "{\"format\":6,\"id\":\"new-b\"}");
+    let found = RefCell::new(vec![]);
+    let record = |f: &Found| { found.borrow_mut().push(f.path.to_string()); Ok(()) };
+    let o = b.sync_heard(&r, Some(&record), None, None).unwrap();
+    assert!(found.borrow().is_empty() && o.conflicts.is_empty() && o.commit.is_none(), "{o:?}");
+    assert_eq!(b.read(".quiet/format.json").as_deref(), Some("{\"format\":6,\"id\":\"lib-a\"}"));
+    assert_eq!(remote_text(&r)[".quiet/format.json"], "{\"format\":6,\"id\":\"lib-a\"}");
+    // Later both change it: the library's id, the newer layout.
+    a.write(".quiet/format.json", "{\"format\":6,\"id\":\"renewed\"}");
+    a.sync(&r);
+    b.write(".quiet/format.json", "{\"format\":7,\"id\":\"lib-a\"}");
+    let o = b.sync_heard(&r, Some(&record), None, None).unwrap();
+    assert!(found.borrow().is_empty() && o.conflicts.is_empty(), "{o:?}");
+    let m: serde_json::Value = serde_json::from_str(&b.read(".quiet/format.json").unwrap()).unwrap();
+    assert_eq!((m["format"].as_u64(), m["id"].as_str()), (Some(7), Some("renewed")));
+    assert_eq!(remote_text(&r)[".quiet/format.json"], b.read(".quiet/format.json").unwrap());
+}
+
+#[test]
+fn a_first_download_brings_the_librarys_records_first() {
+    let (r, a, b) = (FakeRemote::new(), Device::new("MacBook"), Device::new("Chrome"));
+    // Pictures too big for a batch, each alone: a stop comes between them.
+    let big = "x".repeat(BATCH_SMALL as usize + 1);
+    for i in 0..2 { a.write(&format!(".assets/{i}.png"), &big); }
+    a.write(".quiet/format.json", "{\"format\":6,\"id\":\"lib\"}");
+    a.write(".quiet/meta/aaaa/device.json", "{\"id\":\"aaaa\"}");
+    a.sync(&r);
+    let taken = std::cell::Cell::new(0u64);
+    let on = |n: u64, _: u64| taken.set(n);
+    let stop = || taken.get() > 0;
+    let o = b.sync_heard(&r, None, Some(&on), Some(&stop)).unwrap();
+    assert!(o.stopped);
+    assert!(b.read(".quiet/format.json").is_some() && b.read(".quiet/meta/aaaa/device.json").is_some(), "{:?}", b.files());
 }

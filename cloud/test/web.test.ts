@@ -137,6 +137,17 @@ describe("web", () => {
     expect(await E.DB.prepare("SELECT deleted_at FROM users WHERE email = ?").bind(email).first()).not.toMatchObject({ deleted_at: null });
   });
 
+  it("ends the browser's previous session when it signs in again over it", async () => {
+    const first = await webSignIn("again@example.com");
+    const r = await post("/auth/test", { id_token: "dev:again@example.com" }, first);
+    const second = r.headers.get("Set-Cookie")!.split(";")[0];
+    expect(second).not.toBe(first);
+    expect((await call2("/v1/me", first)).status).toBe(401);
+    expect((await call2("/v1/me", second)).status).toBe(200);
+    const live = await E.DB.prepare("SELECT COUNT(*) AS n FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ? AND s.revoked_at IS NULL").bind("again@example.com").first() as { n: number } | null;
+    expect(live!.n).toBe(1);
+  });
+
   it("signs out", async () => {
     const cookie = await webSignIn("webout@example.com");
     expect((await call2("/v1/me", cookie)).status).toBe(200);

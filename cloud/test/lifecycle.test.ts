@@ -213,9 +213,14 @@ describe("export", () => {
     const got = files.get("Notes/big.bin")!;
     expect(got.length).toBe(big.length);
     expect(await objectSha("blob", got)).toBe(await objectSha("blob", big));
+    // The link was good once; the export stays for its day, with a new link at each look (a reload).
     expect((await SELF.fetch(x.url!)).status).toBe(404);
-    expect(((await (await call(t, "GET", `/v1/me/export/${x.id}`)).json()) as Export)).toMatchObject({ status: "downloaded", url: null });
-    expect(await eventually(() => r2Keys(`exports/${user}/`), (k) => k.length === 0)).toEqual([]);
+    x = await (await call(t, "GET", `/v1/me/export/${x.id}`)).json() as Export;
+    expect(x.status).toBe("ready");
+    r = await SELF.fetch(`${x.url!}?day=2026-12-05`);
+    expect(r.headers.get("Content-Disposition")).toBe('attachment; filename="Quiet export 2026-12-05.zip"');
+    expect((await r.arrayBuffer()).byteLength).toBe(x.bytes);
+    expect(await r2Keys(`exports/${user}/`)).toHaveLength(1);
 
     // With history: every version, named by its time.
     x = await (await call(t, "POST", "/v1/me/export", { history: true })).json() as Export;

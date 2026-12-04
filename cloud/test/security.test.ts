@@ -77,6 +77,15 @@ describe("security review", () => {
     expect((await SELF.fetch(`${WEB}/v1/me`, { headers: { Cookie: cookie, "Quiet-Protocol": "1" } })).status).toBe(401);
   });
 
+  it("signs the web client out without Clear-Site-Data once it has cleared the browser itself", async () => {
+    const cookie = await webSignIn("signout-fast@example.com");
+    const r = await web.fetch(new Request(`${WEB}/auth/sign-out`, { method: "POST", headers: { Cookie: cookie, Origin: WEB, "Quiet-Cleared": "1" }, redirect: "manual" }), webEnv());
+    expect(r.status).toBe(303);
+    expect(r.headers.get("Clear-Site-Data")).toBeNull();
+    expect(r.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    expect((await SELF.fetch(`${WEB}/v1/me`, { headers: { Cookie: cookie, "Quiet-Protocol": "1" } })).status).toBe(401);
+  });
+
   it("keeps one account out of another's libraries and objects", async () => {
     const a = await signIn("tenant-a@example.com"), b = await signIn("tenant-b@example.com");
     const lib = await newLibrary(a, "A's");

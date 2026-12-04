@@ -28,7 +28,7 @@ export const PRIVACY = `
   <li>Every version of your files from the last 30 days; from 30 days to a year, one version per hour; beyond a year, one per day.</li>
   <li>A folder you delete can be brought back from your account page for 30 days, then it is removed for good.</li>
   <li>When you delete your account, your sessions end at once and all your data is deleted within 24 hours. Copies in our backups expire within 35 days. We keep only a record that an account with that internal id was deleted, and when.</li>
-  <li>An export is kept for 24 hours and removed once you have downloaded it.</li>
+  <li>An export is kept for 24 hours, so you can download it again meanwhile, and then removed.</li>
 </ul>
 
 <h2>Who else is involved</h2>

@@ -72,7 +72,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (is("GET", "v1", "status")) return json(ops.status(env));
   // Opened by a browser: no protocol header, no session.
-  if (is("GET", "v1", "exports", "*", "*")) return ops.downloadExport(env, ctx, parts[2], parts[3]);
+  if (is("GET", "v1", "exports", "*", "*")) return ops.downloadExport(env, ctx, parts[2], parts[3], url.searchParams.get("day"), (req.cf?.timezone as string | undefined) ?? null);
   // A browser's WebSocket can't set headers: the web client says it in the query. Nothing else
   // may: the header is also what no link or form of another site can send.
   const ws = req.headers.get("Upgrade")?.toLowerCase() === "websocket";

@@ -169,17 +169,18 @@ pub fn elsewhere(libs: &[Library], on: &OnAct) -> Div {
     group("sync-elsewhere", Some(tr("云端的其他文件夹", "More folders in the cloud")), libs.iter().map(|l| elsewhere_row(l, on).into_any_element()).collect())
 }
 
-/// Where the account is signed in: each other device with 退出, then 退出所有设备 (this computer too).
+/// Where the account is signed in: each device with 退出 (this one's signs out here), then 退出所有设备.
 pub fn devices(list: &[Session], on: &OnAct) -> Div {
     let mut rows: Vec<AnyElement> = list.iter().map(|d| {
         let kind = match d.kind.as_str() { "app" => tr("Quiet 应用", "Quiet app"), "cli" => tr("命令行", "Command line"), "web" => tr("网页", "Web"), k => k };
         let name = if d.device_name.is_empty() { kind.to_string() } else { d.device_name.clone() };
         let used = if d.current { if web() { tr("这个浏览器", "This browser") } else { tr("这台电脑", "This computer") }.to_string() } else { crate::localized_format!("上次使用 {}", "Last used {}", ago(d.last_seen)) };
         let desc = [kind.to_string(), d.app_version.clone(), used].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-        let item = Item::new(name).description(Some(desc));
-        div().w_full().child(if d.current { item } else {
-            item.child(Button::outline(SharedString::from(format!("sync-device-{}", d.id))).sized(ButtonSize::Sm).label(tr("退出", "Sign out")).on_click(send(on, Act::SignOutDevice(d.id.clone()))))
-        }).into_any_element()
+        // This browser or computer's own: as 退出登录 (the copies here go on the web).
+        let act = if d.current { Act::SignOut } else { Act::SignOutDevice(d.id.clone()) };
+        div().w_full().child(Item::new(name).description(Some(desc))
+            .child(Button::outline(SharedString::from(format!("sync-device-{}", d.id))).sized(ButtonSize::Sm).label(tr("退出", "Sign out")).on_click(send(on, act))))
+            .into_any_element()
     }).collect();
     rows.push(div().w_full().child(Item::new(tr("退出所有设备", "Sign out everywhere").to_string())
         .description(Some(if web() { tr("包括这个浏览器（这里的副本会被清除）。其他设备上的文件夹都会保留，重新登录后接着同步。", "This browser too (its copies are cleared). Folders stay on every other device and sync again once you sign in there.") } else { tr("包括这台电脑。各设备上的文件夹都会保留，重新登录后接着同步。", "This computer too. Folders stay on every device and sync again once you sign in there.") }.to_string()))

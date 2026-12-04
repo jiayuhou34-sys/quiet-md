@@ -56,6 +56,27 @@ pub fn synced(path: &str) -> bool {
     }
 }
 
+/// The library's marker: its layout version and its id, one library-wide value each.
+pub const FORMAT_FILE: &str = ".quiet/format.json";
+
+/// Whether two sides' `path` come together on their own, never as a conflict: the marker
+/// ([`merge_format`]). Records of one from builds before that are dropped (`conflict`).
+pub fn merges_itself(path: &str) -> bool { path == FORMAT_FILE }
+
+/// The marker both sides changed. A folder's first sync with the library (`first`) takes
+/// the library's whole: a folder Quiet opened while it was still coming down wrote one of
+/// its own, with a new id, and that is no reason to rewrite the library's. Later, the
+/// library's id with the newer layout of the two. Anything unreadable: the library's.
+fn merge_format(first: bool, ours: &[u8], theirs: &[u8]) -> Vec<u8> {
+    use serde_json::Value;
+    let (Ok(Value::Object(o)), Ok(Value::Object(mut t))) = (serde_json::from_slice::<Value>(ours), serde_json::from_slice::<Value>(theirs)) else { return theirs.to_vec() };
+    let format = |m: &serde_json::Map<String, Value>| m.get("format").and_then(Value::as_u64).unwrap_or(0);
+    if first || format(&o) <= format(&t) { return theirs.to_vec() }
+    t.insert("format".into(), format(&o).into());
+    if t.get("id").and_then(Value::as_str).is_none_or(str::is_empty) && let Some(id) = o.get("id") { t.insert("id".into(), id.clone()); }
+    serde_json::to_vec_pretty(&Value::Object(t)).unwrap_or_else(|_| theirs.to_vec())
+}
+
 /// A folder nothing under which is synced, so a scan need not go in.
 fn skipped_dir(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
@@ -547,6 +568,9 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
             };
         acts.push((p.clone(), act));
     }
+    // The library's own records first (the marker, metadata): a first download stopped early has
+    // them, so a folder shown while the rest comes is the library's from the start.
+    acts.sort_by_key(|(p, _)| !p.starts_with(".quiet/"));
 
     // A first download takes small files in batches, each written as soon as its batch is
     // here, and large ones a piece at a time: the folder is never in memory at once (a phone
@@ -615,7 +639,7 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
                 if batched { folder.write_batched(&p, &bytes)?; keep_base_batched(dir, o, &p, &sha, &bytes) } else { folder.write(&p, &bytes)?; keep_base(dir, o, &p, &sha, &bytes) }
                 // Our change, overwritten by another device that kept its own in a conflict: say so.
                 if let (Some(record), Some((before, pushed))) = (o.record_conflict, state.mine.remove(&p))
-                    && base.get(&p) == Some(&pushed) && overwritten.get_or_init(|| kept_mine(remote, state.commit.as_deref(), head.as_deref())).contains(&p) {
+                    && base.get(&p) == Some(&pushed) && !merges_itself(&p) && overwritten.get_or_init(|| kept_mine(remote, state.commit.as_deref(), head.as_deref())).contains(&p) {
                     let ours = base_blob(dir, remote, &pushed)?;
                     let before = match &before { Some(b) if o.merger.mergeable(&p) => Some(base_blob(dir, remote, b)?), _ => None };
                     let (merged, places) = match o.merger.merge(&p, before.as_deref(), &bytes, &ours) {
@@ -632,6 +656,13 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
                 let mine = folder.read(&p)?;
                 let other = fetch(&sha, &mut known)?;
                 keep_base(dir, o, &p, &sha, &other);
+                if merges_itself(&p) {
+                    let m = merge_format(!base.contains_key(&p), &mine, &other);
+                    if m != mine { folder.write(&p, &m)? }
+                    if m != other { push.insert(p.clone(), Some(m)); }
+                    out.merged.push(p);
+                    continue;
+                }
                 let b = match base.get(&p) { Some(s) if o.merger.mergeable(&p) => Some(base_blob(dir, remote, s)?), _ => None };
                 match o.merger.merge(&p, b.as_deref(), &mine, &other) {
                     Merged::Clean(m) => {

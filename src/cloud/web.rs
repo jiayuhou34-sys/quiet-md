@@ -43,6 +43,9 @@ struct Page {
     usage: Option<Usage>,
     libraries: Vec<Library>,
     opened: Vec<Opened>,
+    /// The libraries the worker has ready to show as folders (`Worker::listed`): not one whose
+    /// marker hasn't come yet (the app would make one of its own there).
+    listed: Vec<String>,
     states: HashMap<String, SyncState>,
     /// The generation of each file as the worker last sent it.
     vers: HashMap<PathBuf, u64>,
@@ -68,6 +71,27 @@ struct Page {
     export: Option<Export>,
     /// When they were last asked for (ms); an export being packed is asked after every 4 s.
     account_at: f64,
+    /// Libraries whose nameless devices have been looked for this visit (`tidy_devices`).
+    tidied: HashSet<String>,
+}
+
+impl Page {
+    /// The libraries open here that are listed as folders.
+    fn shown_opened(&self) -> Vec<Opened> { self.opened.iter().filter(|o| self.listed.contains(&o.id)).cloned().collect() }
+}
+
+/// This browser as a device in the folders' metadata (`fdl_core::store::device`): the worker's
+/// id (made once, kept in OPFS until signing out) and name, before any folder opens; the page
+/// keeps nothing of its own across a reload, and would be a new, nameless device every time.
+fn use_device(d: &serde_json::Value) {
+    let (Some(id), Some(name)) = (d.get("id").and_then(|v| v.as_str()), d.get("name").and_then(|v| v.as_str())) else { return };
+    if id.is_empty() { return }
+    let f = fdl_core::store::local_data_dir().join("device.json");
+    if vfs::read(&f).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_none_or(|v| v.get("id").and_then(|i| i.as_str()) != Some(id)) {
+        if let Some(dir) = f.parent() { let _ = vfs::create_dir_all(dir); }
+        let _ = vfs::write(&f, serde_json::to_vec_pretty(&serde_json::json!({ "id": id, "name": name, "platform": "web" })).expect("encodes"));
+    }
+    fdl_core::store::set_device_name(name);
 }
 
 /// A file of the worker's OPFS copy (`quiet/<path>`), read by the page itself.
@@ -244,6 +268,7 @@ fn handle(msg: &JsValue) {
             if top > 0 { post("ack", |o| set(o, "gen", &(top as f64).into())) }
         }
         "ready" | "status" => {
+            if let Some(d) = json::<serde_json::Value>(&get(msg, "device")) { use_device(&d) }
             PAGE.with(|p| {
                 let mut p = p.borrow_mut();
                 if let Some(u) = json(&get(msg, "user")) { p.user = Some(u) }
@@ -253,9 +278,12 @@ fn handle(msg: &JsValue) {
                 if let Some(l) = json(&get(msg, "libraries")) { p.libraries = l }
                 if let Some(s) = json(&get(msg, "states")) { p.states = s }
                 if get(msg, "signed_out").is_truthy() { p.user = None }
-                if let Some(o) = json::<Vec<Opened>>(&get(msg, "opened")) && (o != p.opened || t == "ready") {
-                    p.opened = o;
-                    list_folders(&p.opened);
+                let listed = json::<Vec<String>>(&get(msg, "listed")).filter(|l| *l != p.listed);
+                let opened = json::<Vec<Opened>>(&get(msg, "opened")).filter(|o| *o != p.opened || t == "ready");
+                if listed.is_some() || opened.is_some() {
+                    if let Some(l) = listed { p.listed = l }
+                    if let Some(o) = opened { p.opened = o }
+                    list_folders(&p.shown_opened());
                 }
                 p.status_changed = true;
             });
@@ -310,7 +338,7 @@ pub fn seed_guides(chinese: bool) -> anyhow::Result<()> {
     send_edits();
     vfs::write(guides_mark(name), b"")?;
     send_edits();
-    let opened = PAGE.with(|p| p.borrow().opened.clone());
+    let opened = PAGE.with(|p| p.borrow().shown_opened());
     list_folders(&opened);
     Ok(())
 }
@@ -335,7 +363,7 @@ fn drop_guides() {
         if r.fs_exists() { let _ = vfs::remove_dir_all(&r); gone = true }
         if guides_mark(n).fs_exists() { let _ = vfs::remove_file(guides_mark(n)); gone = true }
     }
-    if gone { let opened = PAGE.with(|p| p.borrow().opened.clone()); list_folders(&opened); }
+    if gone { let opened = PAGE.with(|p| p.borrow().shown_opened()); list_folders(&opened); }
 }
 
 fn guides_mark(name: &str) -> PathBuf { Path::new(LOCAL_ROOT).join(format!(".whole-{name}")) }
@@ -395,6 +423,7 @@ pub fn pump(cx: &mut App) {
     send_edits();
     account_tick();
     notice_closed(cx);
+    tidy_devices(cx);
     // Opened to Settings › Sync (`/?settings=sync`): once there is a window to open it in.
     if !SETTINGS_ASKED.get() && let Some(h) = cx.windows().into_iter().find_map(|w| w.downcast::<crate::app::Workspace>()) {
         SETTINGS_ASKED.set(true);
@@ -418,7 +447,9 @@ pub fn pump(cx: &mut App) {
         PAGE.with(|p| { let mut p = p.borrow_mut(); p.waiting_fetch = true; p.loading = layer; });
         if layer { crate::loading::begin_remote(cx) }
     }
-    if !fetching && waiting {
+    // …and until the app has taken in the folders that came (it follows `folders.json` every couple of seconds).
+    let taken = || { let shown: HashSet<String> = cx.global::<crate::shared_store::SharedStore>().top_keys_dirs().into_iter().map(|(k, _)| k).collect(); PAGE.with(|p| p.borrow().listed.iter().all(|k| shown.contains(k))) };
+    if !fetching && waiting && taken() {
         PAGE.with(|p| { let mut p = p.borrow_mut(); p.waiting_fetch = false; p.loading = false; });
         let entries = cx.global::<crate::shared_store::SharedStore>().clone().list();
         if layer { crate::loading::end_remote(cx) }
@@ -428,6 +459,26 @@ pub fn pump(cx: &mut App) {
         }
     }
     if arrived { cx.refresh_windows() }
+}
+
+/// Devices with neither a name nor a platform in a library's metadata are this browser's own from
+/// builds that gave the page a new id at every reload: once a library is in step, each goes
+/// (移除已停用的设备: what it still wins becomes this browser's, so no pin or order is lost), and
+/// their folders leave the cloud with the next sync.
+fn tidy_devices(cx: &mut App) {
+    let due: Vec<String> = PAGE.with(|p| { let p = p.borrow(); p.shown_opened().into_iter()
+        .filter(|o| !p.tidied.contains(&o.id) && !p.fetching.contains(&o.id) && matches!(p.states.get(&o.id), Some(SyncState::Synced { .. }))).map(|o| o.id).collect() });
+    if due.is_empty() { return }
+    let shared = cx.global::<crate::shared_store::SharedStore>().clone();
+    if shared.loading() { return }
+    shared.each(|s| {
+        if !due.iter().any(|k| k == s.key()) { return }
+        PAGE.with(|p| p.borrow_mut().tidied.insert(s.key().to_string()));
+        let me = fdl_core::store::device().id;
+        for d in s.devices().into_iter().filter(|d| d.device.id != me && d.device.name.trim().is_empty() && matches!(d.device.platform.as_str(), "" | "unknown")) {
+            if let Err(e) = s.retire_device(&d.device.id) { log::warn!("cloud: device {}: {e}", d.device.id) }
+        }
+    });
 }
 
 /// What the editor wrote since the last look, to the worker.
@@ -515,31 +566,54 @@ pub fn sign_out(everywhere: bool, _: &mut App) {
 }
 /// Signing out, from the page: the worker stops where it is (it may be in the middle of a sync,
 /// whose requests are synchronous: a message would wait for the whole pass, and the click seemed to
-/// do nothing), its copies (OPFS `quiet/`) go, then the session.
+/// do nothing); its copies (OPFS `quiet/`) go while the session ends, then the page starts over.
 async fn forget_here() {
     if SIGNING_OUT.with(|s| s.replace(true)) { return }
     BRIDGE.with(|b| if let Some(b) = b.borrow_mut().take() { b.worker.terminate() });
+    futures::join!(clear_copies(), end_session());
+    go("/");
+}
+
+/// This browser's copies (OPFS `quiet/`) go. A stopped worker's open files are let go of a moment later.
+async fn clear_copies() {
     let storage = web_sys::window().and_then(|w| Reflect::get(&w.navigator(), &"storage".into()).ok());
     let root = match storage.and_then(|s| Reflect::get(&s, &"getDirectory".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()).and_then(|f| f.call0(&s).ok())) {
         Some(p) => wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(p)).await.ok(),
         None => None,
     };
-    if let Some(root) = root && let Ok(remove) = Reflect::get(&root, &"removeEntry".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) {
-        let opts = Object::new();
-        set(&opts, "recursive", &true.into());
-        // A stopped worker's open files are let go of a moment later.
-        for wait in [0, 100, 300, 1000] {
-            sleep(wait).await;
-            let Ok(p) = remove.call2(&root, &CLOUD_DIR.into(), &opts) else { break };
-            match wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(p)).await {
-                Ok(_) => break,
-                Err(e) if Reflect::get(&e, &"name".into()).ok().and_then(|n| n.as_string()).as_deref() == Some("NotFoundError") => break,
-                Err(e) => log::warn!("cloud: clearing this browser's copies: {e:?}"),
-            }
+    let Some(root) = root else { return };
+    let Ok(remove) = Reflect::get(&root, &"removeEntry".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) else { return };
+    let opts = Object::new();
+    set(&opts, "recursive", &true.into());
+    for wait in [0, 50, 150, 300, 600] {
+        sleep(wait).await;
+        let Ok(p) = remove.call2(&root, &CLOUD_DIR.into(), &opts) else { break };
+        match wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(p)).await {
+            Ok(_) => break,
+            Err(e) if Reflect::get(&e, &"name".into()).ok().and_then(|n| n.as_string()).as_deref() == Some("NotFoundError") => break,
+            Err(e) => log::warn!("cloud: clearing this browser's copies: {e:?}"),
         }
     }
-    sign_out_now();
 }
+
+/// What the page keeps in localStorage goes (the account row, the pictures of the sidebar and the
+/// window, the settings and the window as left: nothing of the account stays on a shared computer;
+/// web/boot.js keeps no more pictures from here on, one being encoded is dropped), then the
+/// session. The request says this browser is cleared already (`Quiet-Cleared`), so the site sends
+/// no Clear-Site-Data, over which Chrome took 13–16 s.
+async fn end_session() {
+    let Some(w) = web_sys::window() else { return };
+    let _ = Reflect::set(&w, &"quietNoPictures".into(), &true.into());
+    if let Ok(Some(s)) = w.local_storage() { let _ = s.clear(); }
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    if let Ok(h) = web_sys::Headers::new() { let _ = h.set("Quiet-Cleared", "1"); init.set_headers(&h); }
+    let _ = wasm_bindgen_futures::JsFuture::from(w.fetch_with_str_and_init("/auth/sign-out", &init)).await;
+}
+
+/// Whether the page is signing out: nothing more is kept (src/web_state.rs).
+pub fn leaving() -> bool { SIGNING_OUT.with(|s| s.get()) }
+
 /// Signs another device out (this browser's own: as signing out here).
 pub fn revoke_session(id: &str, _: &mut App) {
     PAGE.with(|p| { let mut p = p.borrow_mut(); p.devices.retain(|d| d.id != id); p.status_changed = true; });
@@ -607,7 +681,11 @@ pub fn start_export(history: bool, _: &mut App) {
 pub fn download_export(id: &str, _: &mut App) {
     let path = format!("/v1/me/export/{id}");
     wasm_bindgen_futures::spawn_local(async move {
-        if let Some(url) = call("GET", &path, None).await.ok().and_then(|v| serde_json::from_value::<Export>(v).ok()).and_then(|x| x.url) { go(&url) }
+        // Named by the day it was made here, not in UTC.
+        if let Some(x) = call("GET", &path, None).await.ok().and_then(|v| serde_json::from_value::<Export>(v).ok()) && let Some(url) = &x.url {
+            let d = js_sys::Date::new(&(x.created as f64).into());
+            go(&format!("{url}?day={:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date()));
+        }
         refresh_account();
     });
 }
@@ -647,17 +725,10 @@ fn save_as(url: &str, name: &str) {
     if let Ok(click) = Reflect::get(&a, &"click".into()) && let Ok(f) = click.dyn_into::<js_sys::Function>() { let _ = f.call0(&a); }
 }
 
+/// The worker has cleared its copies (the session had ended): the rest goes, then the page starts over.
 fn sign_out_now() {
-    let Some(w) = web_sys::window() else { return };
-    // The account row and the pictures of the sidebar and the window (names, the note) go too; the
-    // sign-out's Clear-Site-Data takes the rest, and these where a browser doesn't honour it.
-    // web/boot.js keeps no more pictures from here on (one being encoded is dropped).
-    let _ = Reflect::set(&w, &"quietNoPictures".into(), &true.into());
-    if let Ok(Some(s)) = w.local_storage() { let _ = s.remove_item("quiet.shell"); let _ = s.remove_item("quiet.snap"); let _ = s.remove_item("quiet.full"); }
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    let p = w.fetch_with_str_and_init("/auth/sign-out", &init);
-    wasm_bindgen_futures::spawn_local(async move { let _ = wasm_bindgen_futures::JsFuture::from(p).await; go("/") });
+    SIGNING_OUT.with(|s| s.set(true));
+    wasm_bindgen_futures::spawn_local(async { end_session().await; go("/") });
 }
 
 /// Off: the library closes in this browser (it stays in the cloud and on other computers).

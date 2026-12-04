@@ -48,6 +48,11 @@ const RECENT = 10 * 60_000;
  * and the account row (localStorage), the service worker's and the HTTP cache's files.
  */
 const CLEAR_SITE = '"cache", "storage"';
+/**
+ * The client's sign-out says it has cleared this browser itself (its copies, localStorage), with this
+ * header: no Clear-Site-Data then, over which Chrome took 13–16 s before the page could go on.
+ */
+const CLEARED = "Quiet-Cleared";
 
 interface Session { user: string; email: string; name: string; picture: string | null; created: number; hash: string }
 
@@ -194,6 +199,7 @@ async function googleCallback(req: Request, url: URL, env: Env): Promise<Respons
   if (!r.ok || !tok.id_token) return fail("google");
   const signed = await env.INTERNAL.signIn(tok.id_token, nonce, deviceName(req), req.headers.get("CF-Connecting-IP"));
   if (!signed.ok) return fail(signInError(signed.code));
+  await endPrevious(req, env);
   let next = "/";
   try { next = safeNext(new TextDecoder().decode(Uint8Array.from(atob(next64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))); } catch { /* default */ }
   return new Response(null, { status: 303, headers: [["Location", next], ["Set-Cookie", setCookie(SESSION, signed.value.token, WEB_LIFETIME)], ["Set-Cookie", clear(OAUTH)], ["Cache-Control", "no-store"]] });
@@ -209,13 +215,19 @@ async function testSignIn(req: Request, env: Env): Promise<Response> {
   const form = await req.formData();
   const signed = await env.INTERNAL.signIn(String(form.get("id_token") ?? ""), null, deviceName(req), req.headers.get("CF-Connecting-IP"));
   if (!signed.ok) return redirect(`/?error=${signInError(signed.code)}`);
+  await endPrevious(req, env);
   return redirect(safeNext(String(form.get("next") ?? "")), { "Set-Cookie": setCookie(SESSION, signed.value.token, WEB_LIFETIME) });
 }
 
-async function signOut(req: Request, env: Env): Promise<Response> {
+/** This browser's session cookie, if any, ends: signing out, or signing in again over it. */
+async function endPrevious(req: Request, env: Env) {
   const token = cookie(req, SESSION);
   if (token) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND kind = 'web' AND revoked_at IS NULL").bind(Date.now(), await sha256hex(token)).run();
-  return redirect("/?msg=signed_out", { "Set-Cookie": clear(SESSION), "Clear-Site-Data": CLEAR_SITE });
+}
+
+async function signOut(req: Request, env: Env): Promise<Response> {
+  await endPrevious(req, env);
+  return redirect("/?msg=signed_out", { "Set-Cookie": clear(SESSION), ...(req.headers.get(CLEARED) === "1" ? {} : { "Clear-Site-Data": CLEAR_SITE }) });
 }
 
 // ---- The web client ----

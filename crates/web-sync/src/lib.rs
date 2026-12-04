@@ -88,21 +88,27 @@ mod bind {
     #[wasm_bindgen]
     impl QuietSync {
         /// `base`: the page's origin (its `/v1` reaches the service with the session cookie);
-        /// `device`: this browser's name in commits (`Chrome on macOS`).
+        /// `device`: this browser's name in commits (`Chrome on macOS`); `tab`: this tab's own mark,
+        /// added to the browser's id in its requests and its live feeds, so that another tab of the
+        /// same browser hears of this one's commits (the service echoes nothing to the device that
+        /// made one).
         #[wasm_bindgen(constructor)]
-        pub fn new(base: &str, device: &str) -> Result<QuietSync, JsValue> {
+        pub fn new(base: &str, device: &str, tab: &str) -> Result<QuietSync, JsValue> {
             console_panics();
             vfs::set_loader(load);
             let data = fdl_core::store::local_data_dir();
-            // This browser's id, made once and kept in OPFS with the rest.
-            let id = Worker::new(&data, Path::new(ROOT), base, Arc::new(Xhr { device: String::new() }), device).map_err(|e| JsValue::from_str(&e.to_string()))?.device.id;
-            let w = Worker::new(&data, Path::new(ROOT), base, Arc::new(Xhr { device: id }), device).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            // Noted from here on: this browser's id, made once, goes into OPFS with the rest (and
+            // so is the same after a reload, until signing out clears the copies).
             vfs::journal(true);
+            let id = Worker::new(&data, Path::new(ROOT), base, Arc::new(Xhr { device: String::new() }), device).map_err(|e| JsValue::from_str(&e.to_string()))?.device.id;
+            let w = Worker::new(&data, Path::new(ROOT), base, Arc::new(Xhr { device: format!("{id}-{tab}") }), device).map_err(|e| JsValue::from_str(&e.to_string()))?;
             Ok(QuietSync { w })
         }
 
         #[wasm_bindgen(getter)]
         pub fn device_id(&self) -> String { self.w.device.id.clone() }
+        #[wasm_bindgen(getter)]
+        pub fn device_name(&self) -> String { self.w.device.name.clone() }
 
         /// `{user, usage, libraries, opened}` or `{error}`.
         pub fn boot(&mut self) -> String {
@@ -118,6 +124,8 @@ mod bind {
         }
 
         pub fn opened(&self) -> String { serde_json::to_string(&self.w.opened).expect("encodes") }
+        /// The ids of the libraries the page lists as folders (`Worker::listed`).
+        pub fn listed(&self) -> String { serde_json::to_string(&self.w.listed()).expect("encodes") }
 
         /// Opens a library (JSON as `/v1/libraries` lists it): `{opened}` or `{error}`.
         pub fn open(&mut self, library: &str) -> String {

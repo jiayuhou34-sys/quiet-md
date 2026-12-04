@@ -29,6 +29,8 @@ import init, { QuietSync, seed, seed_backed, seed_dir, evict } from "./quiet_syn
 const STEP = 3000, QUIET = 1500, MOST = 30_000, POLL = 60_000, FULL = 3_600_000, PING = 45_000, MAX_BACKOFF = 300_000;
 /** The copies' folder in OPFS. */
 const ROOT = "quiet";
+/** This tab's mark beside the browser's id (QuietSync's `tab`): its commits reach the browser's other tabs too. */
+const TAB = [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 let w = null;            // QuietSync
 let opfs = null;         // the OPFS folder, or null where there is none (private windows of some browsers)
@@ -140,7 +142,7 @@ function sendFiles(files) {
 }
 
 function status(extra = {}) {
-  post({ t: "status", states: w.states(), opened: w.opened(), ...(account ? { user: JSON.stringify(account.user), usage: JSON.stringify(account.usage), libraries: JSON.stringify(account.libraries) } : {}), ...extra });
+  post({ t: "status", states: w.states(), opened: w.opened(), listed: w.listed(), ...(account ? { user: JSON.stringify(account.user), usage: JSON.stringify(account.usage), libraries: JSON.stringify(account.libraries) } : {}), ...extra });
 }
 
 // ---- Messages from the page.
@@ -238,7 +240,7 @@ async function start(requested) {
     navigator.storage.persist?.().catch(() => {});
     n = await loadAll();
   } catch (e) { console.warn("no OPFS: folders are kept in memory only", e); opfs = null; }
-  w = new QuietSync(location.origin, deviceName());
+  w = new QuietSync(location.origin, deviceName(), TAB);
   // With copies here, the window opens on them at once; who is signed in comes after.
   if (n) open_window(true);
   const b = JSON.parse(w.boot());
@@ -272,7 +274,7 @@ async function start(requested) {
 /** The page gets every file (pictures as `lazy`: it reads those from OPFS) and opens its window; `early`: before asking who is signed in. */
 function open_window(early) {
   sendFiles(w.all(!!opfs));
-  post({ t: "ready", early, signed_out: signedOut, user: account ? JSON.stringify(account.user) : null, usage: account ? JSON.stringify(account.usage) : null, libraries: account ? JSON.stringify(account.libraries) : null, opened: w.opened(), states: w.states() });
+  post({ t: "ready", early, signed_out: signedOut, user: account ? JSON.stringify(account.user) : null, usage: account ? JSON.stringify(account.usage) : null, libraries: account ? JSON.stringify(account.libraries) : null, opened: w.opened(), listed: w.listed(), states: w.states(), device: JSON.stringify({ id: w.device_id, name: w.device_name }) });
   ready = true;
 }
 
@@ -349,7 +351,7 @@ function unqueue(id) { const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 
 function live(id, s) {
   // Signed out (a feed closed with 4401 comes back to this): nothing to come back to.
   if (s.ws || !libs.has(id) || signedOut) return;
-  const url = `${location.origin.replace(/^http/, "ws")}/v1/libraries/${id}/live?protocol=1&device=${encodeURIComponent(w.device_id)}`;
+  const url = `${location.origin.replace(/^http/, "ws")}/v1/libraries/${id}/live?protocol=1&device=${encodeURIComponent(`${w.device_id}-${TAB}`)}`;
   const ws = new WebSocket(url);
   s.ws = ws;
   let ping = 0;

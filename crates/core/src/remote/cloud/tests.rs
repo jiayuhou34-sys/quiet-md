@@ -649,3 +649,17 @@ fn sessions_list_and_sign_out() {
     let seen: Vec<(String, String)> = http.0.lock().unwrap().iter().map(|r| (r.method.clone(), r.url.clone())).collect();
     assert_eq!(seen, [("GET", "https://api.test/v1/sessions"), ("DELETE", "https://api.test/v1/sessions/fedcba9876543210"), ("DELETE", "https://api.test/v1/sessions")].map(|(m, u)| (m.to_string(), u.to_string())));
 }
+
+/// A record for the library's marker (builds that wrote one when a folder opened mid-download)
+/// was never anything to decide: it goes as it is read, and the folder's count drops with it.
+#[test]
+fn marker_records_go_by_themselves() {
+    let data = temp("marker-records");
+    let c = |path: &str, time| conflict::Conflict { path: path.into(), theirs: b"{}".to_vec(), theirs_device: "Chrome".into(), regions: vec![], time, reverse: false };
+    conflict::save(&data, "k", &c(".quiet/format.json", 1)).unwrap();
+    conflict::save(&data, "k", &c(".quiet/format.json", 2)).unwrap();
+    conflict::save(&data, "k", &c("周报.xml", 3)).unwrap();
+    assert_eq!(conflict::count(&data, "k"), 1);
+    assert!(conflict::load(&data, "k", ".quiet/format.json").is_empty());
+    assert_eq!(conflict::all(&data, "k")[0].1.path, "周报.xml");
+}

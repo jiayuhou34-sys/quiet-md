@@ -336,7 +336,7 @@ App Store 审核 4.8：有 Google 登录的 iOS 应用必须同时提供 Sign in
   3. 24 小时内删完（实测几秒），完成后写一条审计记录 `account_deleted`（只有账号 id 和时间）；删完以后同一个 Google 账号再登录就是新账号；
   4. 备份里的数据在备份保留期（35 天）后自然过期，隐私政策里写明。
 - **库的删除**：`DELETE /v1/libraries/:id` 软删除；`GET /v1/libraries?deleted=1` 列出 30 天内删除的（带 `deleted`、`purge_at`），`POST /v1/libraries/:id/undelete` 恢复；满 30 天由 Cron 交给账号 DO 永久删除（Library DO 存储、`file_versions`、库的行），对象随后由 GC 回收。
-- **导出**：`POST /v1/me/export {history?}` 开始（每账号同时一个，每天最多 5 个），`GET /v1/me/export` 列出最近的，`GET /v1/me/export/:id` 看状态；准备好以后每次读状态都给一个新的一次性链接 `GET /v1/exports/:id/:token`（不要会话，链接就是钥匙；旧链接失效），下载一次后删除，24 小时没下载由 Cron 删除。
+- **导出**：`POST /v1/me/export {history?}` 开始（每账号同时一个，每天最多 5 个），`GET /v1/me/export` 列出最近的，`GET /v1/me/export/:id` 看状态；准备好以后每次读状态都给一个新的一次性链接 `GET /v1/exports/:id/:token`（不要会话，链接就是钥匙；旧链接失效，用过一次也失效）；导出本身保留 24 小时，其间可以重复下载（刷新后 设置 › 同步 照样给「下载」），到期由 Cron 删除。文件名里的日期按下载的人所在地：链接带 `day=YYYY-MM-DD`（客户端按本机时区算）就用它，否则用 Cloudflare 判断的请求时区，再否则 UTC。
   - zip 不压缩（笔记小，附件本来就压缩过，CPU 也省），每个文件带数据描述符，偏移超过 4 GiB 用 ZIP64；路径是 `<库名>/<路径>`，同名的库加 `(2)`；带历史时另有 `<库名> (history)/<路径> (<UTC 时间>)<扩展名>`，每个保留提交里变过的文件一份。
   - 分步：先列出要导出的文件（`ex_files`），再按 R2 分片上传写 zip：每片固定 5 MiB（R2 要求除最后一片外大小相同），每步最多读 20 个对象或 5 MiB，不满一片的字节存在 DO 里（`ex_carry`）等下一步。CRC 用 workerd 自带的 `node:zlib` 的 `crc32`。实测 12 MB 的导出 14 秒。
 
@@ -539,9 +539,10 @@ CLI 和应用在同一台机器上算同一台设备，共用钥匙串里的会�
 
 - Worker 把日志里的每个改动写进 OPFS 的 `quiet/`，同样的路径（`createSyncAccessHandle`，Safari 也支持）；启动时整份读回内存，再同步。刷新不重新下载，离线也能打开上次的副本，联网后补传。
 - 内存（2026-12-04）：文件夹里 32 KB 以上的文件（图片、附件、大文档）Worker 不常驻：启动时只记下 OPFS 里的 `File`（`vfs::seed_backed`，大小和修改时间照旧，同步列目录不读内容），引擎要读时 `quietRead` 用 `FileReaderSync` 当场读；写进 OPFS 后 `vfs::evict` 放掉内存里那份。页面收到的 `.assets/` 里的图片是 `lazy`（不带字节；附件、数据表等照旧带字节，页面要同步读它们的大小和内容），显示时自己从 OPFS 读（`vfs::add_lazy`，读失败先重试几次），不再后台预读全部；没显示过的图片被复制或移动时，页面只发 `{path, from}`，Worker 从自己那份拷过去。
-- 同步状态、设备 id（每个浏览器一个设备）、打开了哪些库（`web/opened.json`）也在里面。请求 `navigator.storage.persist()`。
+- 同步状态、设备 id（每个浏览器一个设备）、打开了哪些库（`web/opened.json`）也在里面。请求 `navigator.storage.persist()`。设备 id 在 Worker 第一次起来时生成、立刻写进 OPFS，刷新和重新登录都沿用，退出登录清掉 OPFS 后才换；页面在打开任何文件夹之前从 `ready` 拿到它和名字（`Chrome on macOS`，平台 `web`），写成自己的 `device.json`，所以文件夹元数据里一个浏览器只有一个设备（2026-12-05 之前页面每次刷新都是一台没名字的新设备：库同步好以后，名字和平台都空的设备按「移除已停用的设备」并进这个浏览器，元数据不丢，目录随下一次同步从云端消失）。
+- **库下完标记才列出来**（2026-12-05）：Worker 只把 `.quiet/format.json` 已经到了的库（或同步过一遍的空库）列给页面（`listed`），首次下载先下 `.quiet/` 下的文件。之前页面一开始就把空文件夹当新库打开，写了一个新 id 的 `format.json`，同步时和云端的撞成一条假冲突，还把新 id 传了上去。引擎这边 `format.json` 从此自己合并、不记冲突（第一次同步取云端的；之后取云端的 id、两边较新的 format），旧版本留下的这类冲突记录读到就删。桌面的「同步到这台电脑」也是先把空文件夹加进侧栏，同一个修法覆盖。
 - 没有 OPFS（个别浏览器的无痕窗口）时只在内存里，刷新要重新下载。
-- 退出登录：清掉 OPFS 里的全部副本，云端不受影响。
+- 退出登录：清掉 OPFS 里的全部副本和 localStorage，云端不受影响。页面自己清（停掉 Worker、删 OPFS `quiet/`、清 localStorage），同时 POST `/auth/sign-out` 带 `Quiet-Cleared: 1`，这时站点不再回 `Clear-Site-Data`（Chrome 处理它要 13–16 秒），点下去 1–2 秒回到未登录页。没带这个头的退出（网页上的表单）照旧回 `Clear-Site-Data`。登录时浏览器若还带着旧会话的 cookie，旧会话作废，不会每登录一次多一条设备。
 
 ### 12.5 登录
 
@@ -554,7 +555,7 @@ CLI 和应用在同一台机器上算同一台设备，共用钥匙串里的会�
 
 ### 12.6 推送和同步时机
 
-不监听文件。每个打开的库一条 WebSocket（`/v1/libraries/:id/live?protocol=1&device=…`，45 秒 ping）：别的设备移动了 head 就同步；断开时每 60 秒轮询，退避重连（最长 5 分钟）。另外：页面回到前台时、每小时、失败后按引擎给的 `retry_in`。
+不监听文件。每个打开的库一条 WebSocket（`/v1/libraries/:id/live?protocol=1&device=…`，45 秒 ping；`device` 是浏览器的 id 加这个标签页的标记，请求的 `Quiet-Device` 也是，服务端不把提交回送给提交它的设备，这样同一浏览器的另一个标签页也收得到，后台标签页的 Worker 不受定时器节流）：别的设备移动了 head 就同步；断开时每 60 秒轮询，退避重连（最长 5 分钟）。另外：页面回到前台时、每小时、失败后按引擎给的 `retry_in`。
 
 ### 12.7 字体和性能
 

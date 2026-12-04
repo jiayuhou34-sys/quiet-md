@@ -249,3 +249,32 @@ fn a_first_download_comes_in_steps_and_a_reload_goes_on_from_there() {
     // Up to date: nothing went up, nothing is left over.
     assert!(!web.sync(&lib.id, false, Some(0), &|_| {}).more);
 }
+
+/// A library is listed for the page once its marker has come (not as an empty folder the app
+/// would give a marker of its own), and a page that wrote one meanwhile changes nothing there.
+#[test]
+fn a_library_is_listed_once_its_marker_is_here() {
+    let cloud = Arc::new(FakeCloud::new());
+    let desk = Home::at(&temp("desk-home"), BASE);
+    sign_in(&desk, cloud.clone(), "fake:m@example.com", "macos").unwrap();
+    let desk_root = temp("desk");
+    Dir(desk_root.clone()).write(".quiet/format.json", b"{\"format\":6,\"id\":\"the-library\"}").unwrap();
+    Dir(desk_root.clone()).write("note.xml", doc(&["one"]).as_bytes()).unwrap();
+    let link = turn_on(&desk, &desk.api(cloud.clone(), "macos"), "k", &desk_root, "Notes", None).unwrap();
+    desk_sync(&cloud, &desk, &link);
+    let token = cloud.sign_in("m@example.com");
+    let mut web = Worker::new(&temp("web-data"), &temp("web-root"), BASE, Arc::new(Cookie { cloud: cloud.clone(), token }), "Chrome on macOS").unwrap();
+    let (_, _, libs) = web.boot().unwrap();
+    let lib = libs.into_iter().find(|l| l.name == "Notes").unwrap();
+    let o = web.open(&lib).unwrap();
+    assert!(web.listed().is_empty(), "not before the marker");
+    // An older page opened it anyway and wrote a marker of its own.
+    web.apply(vec![Edit { path: o.path.join(".quiet/format.json"), ver: 0, bytes: Some(b"{\"format\":6,\"id\":\"made-here\"}".to_vec()), dir: false }]).unwrap();
+    let s = web.sync(&lib.id, false, None, &|_| {});
+    assert!(matches!(s.state, SyncState::Synced { .. }), "{s:?}");
+    assert_eq!(web.listed(), std::slice::from_ref(&lib.id));
+    assert_eq!(vfs::read_to_string(o.path.join(".quiet/format.json")).unwrap(), "{\"format\":6,\"id\":\"the-library\"}");
+    assert_eq!(conflict::count(&web.home.data, &lib.id), 0);
+    desk_sync(&cloud, &desk, &link);
+    assert_eq!(vfs::read_to_string(desk_root.join(".quiet/format.json")).unwrap(), "{\"format\":6,\"id\":\"the-library\"}");
+}

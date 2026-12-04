@@ -142,9 +142,13 @@ pub fn save(app_data: &Path, root_key: &str, c: &Conflict) -> Result<PathBuf> {
     Ok(p)
 }
 
+/// A folder's records. One for a file that now comes together on its own (`engine::merges_itself`:
+/// the library's marker, which a web or desktop copy opened mid-download gave an id of its own)
+/// was never anything to decide: it goes as it is found.
 fn read_dir_records(d: &Path) -> Vec<(PathBuf, Conflict)> {
     crate::vfs::read_dir(d).into_iter().flatten().flatten()
-        .filter_map(|e| { let p = e.path(); let c = serde_json::from_slice(&crate::vfs::read(&p).ok()?).ok()?; Some((p, c)) })
+        .filter_map(|e| { let p = e.path(); let c: Conflict = serde_json::from_slice(&crate::vfs::read(&p).ok()?).ok()?; Some((p, c)) })
+        .filter(|(p, c)| !crate::remote::engine::merges_itself(&c.path) || resolve(p).is_err())
         .collect()
 }
 

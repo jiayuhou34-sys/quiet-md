@@ -71,6 +71,8 @@ pub struct Worker {
     /// Files the page wrote since the last look (not sent back), and those to send back anyway (merged).
     from_page: HashSet<PathBuf>,
     resend: HashSet<PathBuf>,
+    /// Libraries a sync has gone through here (this run): an empty one is shown all the same.
+    done: HashSet<String>,
 }
 
 fn other(e: impl std::fmt::Display) -> Error { Error::Local(e.to_string()) }
@@ -84,7 +86,7 @@ impl Worker {
         let opened = vfs::read(home.dir().join("web").join("opened.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let user = home.load().user;
         Ok(Worker { home, root: root.into(), http, device: Device { id, name: device_name.into() }, user, opened, gens: HashMap::new(), next_ver: 1, replaced: HashMap::new(),
-            states: HashMap::new(), failures: HashMap::new(), from_page: HashSet::new(), resend: HashSet::new() })
+            states: HashMap::new(), failures: HashMap::new(), from_page: HashSet::new(), resend: HashSet::new(), done: HashSet::new() })
     }
 
     /// The account's calls with the browser's session (a cookie, no token here).
@@ -140,6 +142,7 @@ impl Worker {
         let _ = vfs::remove_dir_all(self.home.data.join("roots").join(id));
         self.opened.retain(|x| x.id != id);
         self.states.remove(id);
+        self.done.remove(id);
         self.gens.retain(|p, _| !p.starts_with(&o.path));
         self.replaced.retain(|p, _| !p.starts_with(&o.path));
         self.save_opened()
@@ -188,6 +191,14 @@ impl Worker {
     /// Whether the page has no use for `p`: it gets the folders and their conflict records,
     /// not the worker's own state (sync state, device, settings a library would write).
     pub fn private(&self, p: &Path) -> bool { !(p.starts_with(&self.root) || p.starts_with(LOCAL) || p.starts_with(self.home.data.join("roots"))) }
+
+    /// The libraries the page lists as folders: those whose marker (`.quiet/format.json`) has
+    /// come, which a first download brings first, or that a sync has been through (an empty
+    /// library). Not before: the app would open the empty folder as a library of its own and
+    /// write a marker with a new id, the start of a conflict with the library's.
+    pub fn listed(&self) -> Vec<String> {
+        self.opened.iter().filter(|o| self.done.contains(&o.id) || o.path.join(fdl_core::remote::engine::FORMAT_FILE).fs_is_file()).map(|o| o.id.clone()).collect()
+    }
 
     fn folder_of(&self, p: &Path) -> Option<&Opened> { self.opened.iter().find(|o| p.starts_with(&o.path) && p != o.path) }
 
@@ -278,6 +289,7 @@ impl Worker {
             self.states.insert(id.into(), state.clone());
             return Synced { state, retry_in: None, signed_out: false, changed: *n, more: true }
         }
+        if r.is_ok() { self.done.insert(id.into()); }
         let failures = self.failures.entry(id.into()).or_default();
         let retry_in = match &r { Ok(_) => { *failures = 0; None } Err(e) => { *failures += 1; local::retry_at(e, *failures).map(|t| t.saturating_sub(now())) } };
         let signed_out = matches!(r, Err(Error::Auth(_)));

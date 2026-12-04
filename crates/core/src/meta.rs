@@ -898,7 +898,8 @@ pub fn device() -> Device {
             if let Some(p) = path.parent() { let _ = crate::vfs::create_dir_all(p); }
             let _ = write_atomic(&path, &serde_json::to_vec_pretty(&d).unwrap_or_default());
         }
-        d.platform = std::env::consts::OS.to_string();
+        // In a browser (the web client, which writes this file for itself): `web`.
+        d.platform = if cfg!(target_family = "wasm") { "web".into() } else { std::env::consts::OS.to_string() };
         if d.name.is_empty() { d.name = whoami_host(); }
         d
     }).clone();
@@ -924,7 +925,7 @@ impl Device {
     pub fn label(&self) -> String {
         if !self.name.trim().is_empty() { return self.name.trim().to_string() }
         let platform = match self.platform.as_str() {
-            "macos" => "macOS", "ios" => "iOS", "windows" => "Windows", "linux" => "Linux", "android" => "Android",
+            "macos" => "macOS", "ios" => "iOS", "web" => "Web", "windows" => "Windows", "linux" => "Linux", "android" => "Android",
             "" => "?", p => p,
         };
         format!("{platform} {}", self.id.chars().take(4).collect::<String>())

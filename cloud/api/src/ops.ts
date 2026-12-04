@@ -142,24 +142,36 @@ export async function exportStatus(env: Env, user: string, id: string): Promise<
   return exportBody(r, `${env.PUBLIC_API.replace(/\/$/, "")}/v1/exports/${id}/${token}`);
 }
 
-/** The one-time link: streams the zip once, then removes it. No session: the link is the key. */
-export async function downloadExport(env: Env, ctx: ExecutionContext, id: string, token: string): Promise<Response> {
+/**
+ * The one-time link: streams the zip. No session: the link is the key, good once. The export
+ * itself stays for its 24 hours (Settings › Sync offers it again after a reload; each status read
+ * gives a new link), then the hourly Cron removes it. Named by the day it was made where the
+ * person is: `day` from the app (its own clock), else the time zone Cloudflare places the
+ * request in, else UTC.
+ */
+export async function downloadExport(env: Env, ctx: ExecutionContext, id: string, token: string, day: string | null = null, zone: string | null = null): Promise<Response> {
   const r = await env.DB.prepare("SELECT * FROM exports WHERE id = ?").bind(id).first<any>();
   const gone = () => fail("not_found", "this download link was used already or has expired; make a new export");
   if (!r || r.status !== "ready" || !r.token_hash || r.expires_at < now() || r.token_hash !== (await sha256hex(token))) return gone();
-  const used = await env.DB.prepare("UPDATE exports SET status = 'downloaded', token_hash = NULL WHERE id = ? AND token_hash = ? AND status = 'ready'").bind(id, r.token_hash).run();
+  const used = await env.DB.prepare("UPDATE exports SET token_hash = NULL WHERE id = ? AND token_hash = ? AND status = 'ready'").bind(id, r.token_hash).run();
   if (used.meta.changes !== 1) return gone();
   const o = await env.OBJECTS.get(r.r2_key);
   if (!o) return gone();
   const { readable, writable } = new FixedLengthStream(o.size);
-  ctx.waitUntil(o.body.pipeTo(writable).then(() => env.OBJECTS.delete(r.r2_key)).catch(() => { /* cut short: the hourly Cron removes it at expiry */ }));
-  const day = new Date(r.created_at).toISOString().slice(0, 10);
+  ctx.waitUntil(o.body.pipeTo(writable).catch(() => { /* cut short: download it again */ }));
   return new Response(readable, { headers: {
     "Content-Type": "application/zip",
-    "Content-Disposition": `attachment; filename="Quiet export ${day}.zip"`,
+    "Content-Disposition": `attachment; filename="Quiet export ${exportDay(r.created_at, day, zone)}.zip"`,
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   } });
+}
+
+/** `YYYY-MM-DD` of `t`: `day` when it is one, else in time zone `zone`, else UTC. */
+export function exportDay(t: number, day: string | null, zone: string | null): string {
+  if (day && /^\d{4}-\d\d-\d\d$/.test(day)) return day;
+  if (zone) try { return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t)); } catch { /* not a zone */ }
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 export function status(env: Env): Status {

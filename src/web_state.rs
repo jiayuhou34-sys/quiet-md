@@ -89,7 +89,15 @@ pub fn restore() {
         }
         SAVED.with(|c| c.set((hash(&serde_json::to_string(&files).unwrap_or_default()), c.get().1)));
     }
-    let w = s.get_item(WINDOW).ok().flatten().and_then(|j| serde_json::from_str::<Window>(&j).ok());
+    let mut w = s.get_item(WINDOW).ok().flatten().and_then(|j| serde_json::from_str::<Window>(&j).ok());
+    // Opened to Settings › Sync (`/?settings=sync`, where the account page's old addresses go): that
+    // goes in front, over the page as it was left, rather than the page itself.
+    let sync = web_sys::window().and_then(|w| w.location().search().ok()).and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("settings")).is_some_and(|v| v == "sync");
+    if sync && let Some(w) = &mut w {
+        if !matches!(w.view.as_str(), "settings" | "trash") { w.from = std::mem::take(&mut w.view) }
+        w.view = "settings".into();
+        w.page = format!("{:?}", Page::Sync);
+    }
     PENDING.with(|p| *p.borrow_mut() = w);
 }
 
@@ -97,7 +105,8 @@ pub fn restore() {
 /// listed, then what changed kept.
 pub fn tick(cx: &mut App) {
     let now = js_sys::Date::now();
-    if now - LAST_LOOK.with(|l| l.get()) < 1000. { return }
+    // Signing out cleared what is kept here: nothing goes back.
+    if now - LAST_LOOK.with(|l| l.get()) < 1000. || crate::cloud::web::leaving() { return }
     LAST_LOOK.with(|l| l.set(now));
     let Some(s) = storage() else { return };
     let files = serde_json::to_string(&settings_files()).unwrap_or_default();
