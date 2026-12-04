@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -4599,7 +4599,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_md"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "async-lock",
@@ -4672,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_web_sync"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "fdl_core",
  "js-sys",
