@@ -148,3 +148,41 @@ Some two-window runs of both builds still rose to 15–28% for tens of seconds w
 ## A folder page's list view
 
 The list view built a row for every entry of the folder on every frame; the grid has drawn only the rows in view (`uniform_list`) for a while. The list does too now; an empty folder keeps its illustration. Same folder of 15,000 notes, `bench 60 noop` and 60 wheel steps, two runs each: a frame took 444–479 ms on main and 1.7–4.3 ms with the change (no frame over 8.3 ms). Screenshots of the list (at rest, hovered, its row menu, scrolled, at the end, one row, empty, back at the top) are identical to main's, and `manual_order.py` (list rows reordered by dragging among its cases) passes.
+
+## At rest: waiting instead of looking
+
+Measured 2026-12-05 against main at `bb6c6ae4` ("before") and the three #497 commits on top (`227434ef`, `f9077321`, `701e5b41`, "after"), with `tools/perf/idle_compare.py` on macOS and `tools/perf/idle_windows.ps1` on Windows. Every app opens the same 2,389-line, 300 KB Markdown file (the repository's docs concatenated) and is left alone; Quiet runs on a temporary library with update checks and telemetry off. CPU is the mean over 60 s after 20 s of settling, 100% = one core, summed over all of an app's processes (WebKit's and Chromium's helpers included); wakeups are idle and interrupt wakeups per second (`top`'s IDLEW). One run per cell at 02:00 with nothing else on the desktop; a second run was cut short by the window guard, and shorter daytime runs agree with it.
+
+### macOS (M5 Pro, macOS 27.2), CPU % / wakeups per second
+
+| Scene | Quiet before | **Quiet after** | MarkText 0.24.0 | SoloMD 5.4.11 | Markdown Preview 0.0.76 |
+|---|---:|---:|---:|---:|---:|
+| On screen, not frontmost | 0.69 / 21.6 | **0.006 / 0.4** | 0.60 / 22.5 | 0.018 / 2.6 | 0.011 / 2.9 |
+| Frontmost, caret in the note | 0.49 / 21.7 | **0.009 / 0.6** | 0.60 / 22.6 | 2.74 / 239 | 0.026 / 1.9 |
+| Covered by another window | 0.10 / 4.7 | **0.006 / 0.4** | 1.04 / 22.8 | 0.029 / 2.0 | 0.027 / 2.2 |
+| Hidden (⌘H) | 0.12 / 4.9 | **0.009 / 0.4** | 0.76 / 22.4 | 0.025 / 1.9 | 0.010 / 2.2 |
+| On screen, 10,000 notes in the sidebar | 0.10 / 3.3 | **0.028 / 0.4** | — | — | — |
+
+The caret blinks for 10 s after the last key or click, then stays drawn, so the frontmost row above is the caret at rest. While it blinks Quiet draws two frames a second, the whole window each time (1.3–1.8 ms): 0.49–0.74% / 15–19 wakeups, about MarkText's level all the time and a fifth of SoloMD's.
+
+### Windows 11 (sida-windows, NVIDIA GPU), CPU % / context switches per second
+
+| Scene | Quiet before | **Quiet after** |
+|---|---:|---:|
+| In front | 0.93 / 388 | **0.050 / 64** |
+| Another window in front | 1.08 / 388 | **0.075 / 63** |
+| Minimised | 0.82 / 401 | **0.050 / 64** |
+
+Before, the main thread woke 225 times a second and the vsync thread 93 (it invalidated every window at every vsync). After, both are near zero; the 64 left are one thread started by the NVIDIA driver (`nvwgf2umx.dll`), there in both builds. The "another window in front" scene could not take the foreground away from the measured window from a scheduled task, so it measures the same state as "in front".
+
+### What changed
+
+- Library, folder and open-note changes come from the system (FSEvents on macOS, `ReadDirectoryChangesW` on Windows, `disk_watch.rs`) instead of a scan every two seconds; a slow full reconciliation remains as a safety net. Linux keeps its timers.
+- Timers that ran at rest now sleep until their next due time or an event: settings and folder lists, the shared store, reminders and countdowns, image loading, the single-instance socket and external file opens (`local_files.rs`; an empty batch no longer wakes its consumer, which had spun one core on Windows and Linux). The update check looks every 5 minutes instead of every few seconds.
+- Windows draws on demand (vendor patch 0099): the vsync thread parks on a condition variable until a window asks for a frame, skips hidden and minimised windows, and keeps going only while Direct Manipulation scrolls or coasts. macOS's display link already paused at rest.
+
+### What is left
+
+- The caret's blink itself (above); after 10 s it costs nothing.
+- On Windows, the GPU driver's own thread.
+- About one wakeup every two seconds on macOS from the system frameworks.
