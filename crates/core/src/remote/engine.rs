@@ -208,6 +208,11 @@ impl Folder for Dir {
     }
 
     /// The batch's folders' entries ordered, then one full sync, which takes the drive's cache with it.
+    /// Windows and the web have no folder sync (a folder doesn't open as a file there): each file
+    /// was synced whole before its rename, and that is as far as it goes.
+    #[cfg(not(unix))]
+    fn settle(&self, _paths: &[String]) -> Result<()> { Ok(()) }
+    #[cfg(unix)]
     fn settle(&self, paths: &[String]) -> Result<()> {
         let dirs: BTreeSet<PathBuf> = paths.iter().filter_map(|p| self.0.join(p).parent().map(Path::to_path_buf)).collect();
         let sync = |d: &Path, flush| vfs::File::open(d).and_then(|f| crate::store::sync_file(&f, flush)).map_err(|e| local(d, e));

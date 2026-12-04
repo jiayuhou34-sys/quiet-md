@@ -296,6 +296,8 @@ fn an_addition_follows_its_folders_rename() {
 }
 
 /// A name Windows can't write, made here: it stays here and is listed; the other files sync.
+/// (Made on a Mac: Windows can't make it to begin with.)
+#[cfg(unix)]
 #[test]
 fn a_name_some_system_cant_write_stays_here() {
     let (r, a, b) = (FakeRemote::new(), Device::new("MacBook"), Device::new("iPad"));

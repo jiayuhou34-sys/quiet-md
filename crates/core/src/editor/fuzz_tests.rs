@@ -1424,11 +1424,14 @@ pub(crate) fn run_seeds(seeds: std::ops::Range<u64>, run: impl Fn(u64) + Sync) -
     }
     let next = std::sync::atomic::AtomicU64::new(seeds.start);
     let fails = std::sync::Mutex::new(vec![]);
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    // Quiet only on the seed threads: other tests running alongside keep their panic messages.
+    thread_local! { static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) } }
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| { let prev = std::panic::take_hook(); std::panic::set_hook(Box::new(move |i| if !QUIET.with(|q| q.get()) { prev(i) })) });
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| loop {
+                QUIET.with(|q| q.set(true));
                 let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if seed >= seeds.end { break }
                 if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(seed))) {
@@ -1438,7 +1441,6 @@ pub(crate) fn run_seeds(seeds: std::ops::Range<u64>, run: impl Fn(u64) + Sync) -
             });
         }
     });
-    std::panic::set_hook(hook);
     let mut fails = fails.into_inner().unwrap();
     fails.sort_by_key(|f| f.0);
     fails

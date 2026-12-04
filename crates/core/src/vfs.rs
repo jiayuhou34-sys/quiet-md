@@ -585,7 +585,8 @@ mod mem {
     mod tests {
         use super::*;
 
-        fn loader(key: &Path) -> Option<Vec<u8>> { key.starts_with("/opfs-test").then(|| key.to_string_lossy().as_bytes().to_vec()) }
+        // The web's paths use `/`; joined on Windows here they come with `\`.
+        fn loader(key: &Path) -> Option<Vec<u8>> { key.starts_with("/opfs-test").then(|| key.to_string_lossy().replace('\\', "/").into_bytes()) }
 
         /// The web client's two kinds of files not held: backed (the worker's, read through the
         /// loader) and lazy (the page's, fetched when shown), through the moves the page makes.
