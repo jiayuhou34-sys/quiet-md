@@ -244,8 +244,8 @@ fn a_first_download_comes_in_steps_and_a_reload_goes_on_from_there() {
     let desk = Home::at(&temp("desk-home"), BASE);
     sign_in(&desk, cloud.clone(), "fake:a@example.com", "macos").unwrap();
     let desk_root = temp("desk");
-    // 40 pictures of 1 MB: three batches of the first download.
-    for i in 0..40 { Dir(desk_root.clone()).write(&format!(".assets/p{i:02}.png"), &vec![i as u8; 1 << 20]).unwrap(); }
+    // 450 pictures of 64 KB: three batches of the first download (200 files a batch).
+    for i in 0..450 { Dir(desk_root.clone()).write(&format!(".assets/p{i:03}.png"), &vec![i as u8; 64 << 10]).unwrap(); }
     Dir(desk_root.clone()).write("note.xml", doc(&["one"]).as_bytes()).unwrap();
     let link = turn_on(&desk, &desk.api(cloud.clone(), "macos"), "k", &desk_root, "Pictures", None).unwrap();
     desk_sync(&cloud, &desk, &link);
@@ -260,9 +260,9 @@ fn a_first_download_comes_in_steps_and_a_reload_goes_on_from_there() {
     let heard = RefCell::new(vec![]);
     let s = web.sync(&lib.id, false, Some(0), &|s| heard.borrow_mut().push(s.clone()));
     assert!(s.more, "{s:?}");
-    assert!(matches!(s.state, SyncState::Syncing { phase: Phase::FirstDownload, total: 41, .. }), "{:?}", s.state);
+    assert!(matches!(s.state, SyncState::Syncing { phase: Phase::FirstDownload, total: 451, .. }), "{:?}", s.state);
     let first = count();
-    assert!(first > 0 && first < 41, "{first}");
+    assert!(first > 0 && first < 451, "{first}");
     assert!(heard.borrow().iter().any(|s| matches!(s, SyncState::Syncing { bytes: Some((b, all)), .. } if *b > 0 && *b < *all)), "byte progress: {:?}", heard.borrow().last());
     // The tab reloads: a new worker on what was kept goes on, fetching nothing twice.
     drop(web);
@@ -277,10 +277,12 @@ fn a_first_download_comes_in_steps_and_a_reload_goes_on_from_there() {
         assert!(steps < 10);
     }
     assert!(steps >= 2, "more than one step after the reload");
-    assert_eq!(count(), 41);
-    for i in 0..40 { assert_eq!(vfs::read(path.join(format!(".assets/p{i:02}.png"))).unwrap(), vec![i as u8; 1 << 20]); }
+    assert_eq!(count(), 451);
+    for i in 0..450 { assert_eq!(vfs::read(path.join(format!(".assets/p{i:03}.png"))).unwrap(), vec![i as u8; 64 << 10]); }
     let fetched: usize = cloud.requests()[asked..].iter().filter(|r| r.1.contains("/objects/batch")).count();
-    assert!(fetched <= 3, "only what hadn't come: {fetched} batch requests");
+    // The page came first, in a batch of its own: three of pictures left, each up to four
+    // requests side by side (one at a time in a browser).
+    assert!(fetched <= 12, "only what hadn't come: {fetched} batch requests");
     // Up to date: nothing went up, nothing is left over.
     assert!(!web.sync(&lib.id, false, Some(0), &|_| {}).more);
 }

@@ -23,7 +23,7 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
 /// written within minutes of the others (a seeding writes them all at once; a note added or
 /// a guide edited later is newer). Any version's guides, an older build's too.
 pub(crate) fn untouched(root: &Path) -> bool {
-    fn walk(dir: &Path, top: bool, times: &mut Vec<std::time::SystemTime>) -> std::io::Result<()> {
+    fn walk(dir: &Path, top: bool, times: &mut Vec<web_time::SystemTime>) -> std::io::Result<()> {
         for e in fs::read_dir(dir)? {
             let e = e?;
             let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());

@@ -26,7 +26,11 @@ pub const LARGE: u64 = 50 * 1024 * 1024;
 /// `BATCH_BYTES` and `BATCH_COUNT` a request (and that much in memory); larger ones alone, in pieces.
 const BATCH_SMALL: u64 = 8 << 20;
 // Four of the service's batch answers (`api::MAX_BATCH_BYTES`): the cloud fetches them side by side.
+#[cfg(not(target_family = "wasm"))]
 const BATCH_BYTES: u64 = 64 << 20;
+// One at a time in a browser, where a batch is also one step of the page's sync.
+#[cfg(target_family = "wasm")]
+const BATCH_BYTES: u64 = 16 << 20;
 const BATCH_COUNT: usize = 200;
 
 // ------------------------------------------------------------ what is synced
