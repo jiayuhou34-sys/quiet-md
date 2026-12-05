@@ -213,7 +213,10 @@ impl ReaderView {
                 }
                 if let Some(id) = self.pending_annotation.take() { self.open_annotation_now(id, cx); }
             }
-            ReaderEvent::PositionChanged { progress } => self.restore_anchor(progress.anchor),
+            ReaderEvent::PositionChanged { progress } => {
+                self.pending_anchor = Some(progress.anchor.clone());
+                self.restore_anchor(progress.anchor);
+            }
             ReaderEvent::AnnotationsChanged { .. } => self.refresh_note_editor(cx),
             ReaderEvent::NoteSynced { .. } => {}
             ReaderEvent::OpenNoteAt { note_path, ann_id } => cx.emit(ReaderHostEvent::OpenNote { note_path, ann_id: Some(ann_id) }),
@@ -740,7 +743,9 @@ impl Render for ReaderView {
         let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         let weak_anchor = cx.weak_entity();
         let hits_probe = self.hits.clone();
-        let popover_unanchored = self.popover.as_ref().is_some_and(|p| p.anchor.size.width == px(0.) && p.anchor.size.height == px(0.));
+        let popover_probe = self.popover.as_ref()
+            .filter(|p| p.anchor.size.width == px(0.) && p.anchor.size.height == px(0.))
+            .map(|p| (p.ids.clone(), self.engine.snapshot().annotations.clone()));
         let size_probe = canvas(move |bounds, _, cx| {
             let next = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let changed = size_cell.get().is_none_or(|(w, h)| (w - next.0).abs() > 1. || (h - next.1).abs() > 1.);
@@ -749,7 +754,9 @@ impl Render for ReaderView {
                 if is_paged { let _ = weak_size.update(cx, |_, cx| cx.notify()); }
             }
         }, move |_, _, _, cx| {
-            if popover_unanchored && !hits_probe.borrow().is_empty() {
+            if let Some((ids, annotations)) = &popover_probe
+                && highlights::has_non_zero_bounds(highlights::bounds_for_annotations(annotations, ids, &hits_probe))
+            {
                 let _ = weak_anchor.update(cx, |_, cx| cx.notify());
             }
         }).absolute().inset_0();
@@ -771,8 +778,8 @@ impl Render for ReaderView {
         let ticks = chapter.as_ref().map(|c| progress::chapter_ticks(&annotations, &c.href, c.blocks.len())).unwrap_or_default();
         if !ticks.is_empty() {
             let weak = cx.weak_entity();
-            content = content.child(div().absolute().right_0().top_0().bottom_0().w(px(8.)).child(progress_view::track(ticks, true, move |id, window, cx| {
-                let _ = weak.update(cx, |reader, cx| reader.open_annotation_ids(vec![id], false, Some(window), cx));
+            content = content.child(div().absolute().right_0().top_0().bottom_0().w(px(8.)).child(progress_view::track(ticks, true, move |id, _window, cx| {
+                let _ = weak.update(cx, |reader, cx| reader.open_at_annotation(id, cx));
             })));
         }
         let mut root = div().relative().size_full().flex().bg(color::background())

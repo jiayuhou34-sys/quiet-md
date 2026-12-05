@@ -43,6 +43,10 @@ pub fn bounds_for_annotations(annotations: &[Annotation], ids: &[String], hits: 
     ids.iter().find_map(|id| annotation_anchor(annotations, id).and_then(|a| anchor_bounds(hits, &a)))
 }
 
+pub(crate) fn has_non_zero_bounds(bounds: Option<Bounds<Pixels>>) -> bool {
+    bounds.is_some_and(|b| b.size.width > px(0.) || b.size.height > px(0.))
+}
+
 pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let count = ids.len();
     let tip = crate::settings::tr("查看批注", "View annotation");
@@ -50,4 +54,18 @@ pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mu
         .child(div().size(px(8.)).rounded_full().bg(highlight_ink(color)));
     if count > 1 { btn = btn.label(count.to_string()); }
     crate::ui::TipExt::tip(btn.on_click(move |_, window, cx| on_click(window, cx)), tip, None).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_non_zero_bounds;
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn non_zero_bounds_rejects_missing_and_empty_rects() {
+        assert!(!has_non_zero_bounds(None));
+        assert!(!has_non_zero_bounds(Some(Bounds::default())));
+        assert!(has_non_zero_bounds(Some(Bounds { origin: point(px(10.), px(20.)), size: size(px(12.), px(0.)) })));
+        assert!(has_non_zero_bounds(Some(Bounds { origin: point(px(10.), px(20.)), size: size(px(0.), px(18.)) })));
+    }
 }
