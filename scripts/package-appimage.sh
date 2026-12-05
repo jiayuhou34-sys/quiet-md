@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 cargo build --profile dist --locked
 # Google sign-in's desktop secret (signin.rs), when given (CI's secret for releases): make sure it is built in.
 if [ -n "${QUIET_GOOGLE_DESKTOP_SECRET:-}" ]; then
-  for b in quiet_md quiet; do grep -qF -- "$QUIET_GOOGLE_DESKTOP_SECRET" "${CARGO_TARGET_DIR:-target}/dist/$b" || { echo "$b was built without the Google sign-in secret" >&2; exit 1; }; done
+  # Every 8-byte piece, not the whole string: x86_64 may build it from 8-byte immediates.
+  for b in quiet_md quiet; do s=$QUIET_GOOGLE_DESKTOP_SECRET; while [ -n "$s" ]; do grep -qaF -- "${s:0:8}" "${CARGO_TARGET_DIR:-target}/dist/$b" || { echo "$b was built without the Google sign-in secret" >&2; exit 1; }; s=${s:8}; done; done
 fi
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 out="$PWD/dist/linux"

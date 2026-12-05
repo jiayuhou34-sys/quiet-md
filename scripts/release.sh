@@ -36,7 +36,8 @@ fi
 cli="$(dirname "$binary")/quiet"
 lipo "$binary" -verify_arch "$arch"
 if [ -n "${QUIET_GOOGLE_DESKTOP_SECRET:-}" ]; then
-  for b in "$binary" "$cli"; do grep -qF -- "$QUIET_GOOGLE_DESKTOP_SECRET" "$b" || { echo "$b was built without the Google sign-in secret (stale build cache?)" >&2; exit 1; }; done
+  # Every 8-byte piece, not the whole string: x86_64 may build it from 8-byte immediates (0.2.3's Intel build did).
+  for b in "$binary" "$cli"; do s=$QUIET_GOOGLE_DESKTOP_SECRET; while [ -n "$s" ]; do /usr/bin/grep -qaF -- "${s:0:8}" "$b" || { echo "$b was built without the Google sign-in secret (stale build cache?)" >&2; exit 1; }; s=${s:8}; done; done
 fi
 lipo "$cli" -verify_arch "$arch"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

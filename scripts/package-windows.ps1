@@ -38,7 +38,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
     if ($google) {
         foreach ($exe in 'quiet_md.exe', 'quiet.exe') {
-            if (!(Select-String -Path "target/dist/$exe" -SimpleMatch -Quiet -Pattern $google)) { throw "$exe was built without the Google sign-in secret (stale build cache?)" }
+            # Every 8-byte piece, not the whole string: an x86_64 build may make it from 8-byte immediates.
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path "target/dist/$exe")); $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+            for ($i = 0; $i -lt $google.Length; $i += 8) {
+                if (!$text.Contains($google.Substring($i, [Math]::Min(8, $google.Length - $i)))) { throw "$exe was built without the Google sign-in secret (stale build cache?)" }
+            }
         }
     }
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
