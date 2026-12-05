@@ -170,13 +170,13 @@ impl<F: BookFs> ReaderStore<F> {
         for path in paths.into_iter().filter(|path| path.extension().and_then(|s| s.to_str()) == Some("json")) {
             let Some(device) = self.read_json::<DeviceAnnotations>(&path)? else { continue };
             for ann in device.annotations {
-                if prune_expired && ann.deleted && ann.updated_at < cutoff {
-                    continue;
-                }
                 merge_annotation(&mut merged, ann);
             }
         }
-        let mut annotations: Vec<_> = merged.into_values().collect();
+        let mut annotations: Vec<_> = merged
+            .into_values()
+            .filter(|ann| !prune_expired || !ann.deleted || ann.updated_at >= cutoff)
+            .collect();
         annotations.sort_by(Annotation::cmp_position);
         Ok(annotations)
     }

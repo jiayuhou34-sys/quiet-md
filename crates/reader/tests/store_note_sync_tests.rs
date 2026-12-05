@@ -349,3 +349,152 @@ fn blank_lines_in_quote_are_not_mistaken_for_prefixless_note() {
     sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 200).unwrap();
     assert_eq!(annotations[0].note, "直接新增批注");
 }
+
+#[test]
+fn expired_tombstone_still_suppresses_older_live_device_copy() {
+    let fs = MemBookFs::new();
+    let store = ReaderStore::new(fs, PathBuf::from("/lib"), "mac");
+    let id = BookId::new("bk_expired_merge");
+    let mut old_live = annotation(&id, "a1", "第一章", 1, 0);
+    old_live.updated_at = 1;
+    old_live.note_updated_at = 1;
+    let mut expired_delete = old_live.clone();
+    expired_delete.deleted = true;
+    expired_delete.updated_at = 2;
+    expired_delete.note_updated_at = 2;
+    store.save_device_annotations(&id, &DeviceAnnotations { device_id: "a-old".into(), annotations: vec![old_live], updated_at: 1 }).unwrap();
+    store.save_device_annotations(&id, &DeviceAnnotations { device_id: "b-deleted".into(), annotations: vec![expired_delete], updated_at: 2 }).unwrap();
+
+    assert!(store.load_annotations(&id).unwrap().is_empty());
+}
+
+#[test]
+fn second_pull_does_not_discard_pending_conflict_backup() {
+    let fs = MemBookFs::new();
+    let sync = engine(&fs);
+    let id = BookId::new("bk_conflict_twice");
+    let mut annotations = vec![annotation(&id, "a1", "第一章", 1, 0)];
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &annotations, &mut base).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    let disk = fs.read_to_string(&path).unwrap().replace("原始批注 a1", "M");
+    fs.write_atomic_str(&path, &disk).unwrap();
+    annotations[0].note = "S".into();
+    annotations[0].note_updated_at = NOW + 50;
+    annotations[0].updated_at = NOW + 50;
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 100).unwrap();
+    let merged = annotations[0].note.clone();
+    assert!(merged.contains('M') && merged.contains('S'));
+
+    let disk = fs.read_to_string(&path).unwrap().replacen("## 第一章", "其他手写修改\n\n## 第一章", 1);
+    fs.write_atomic_str(&path, &disk).unwrap();
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 200).unwrap();
+
+    assert_eq!(annotations[0].note, merged);
+    assert!(annotations[0].note.contains("[另一端修改备份]\nS"));
+}
+
+#[test]
+fn second_pull_does_not_roll_back_unpushed_reader_note() {
+    let fs = MemBookFs::new();
+    let sync = engine(&fs);
+    let id = BookId::new("bk_unpushed_reader");
+    let mut annotations = vec![annotation(&id, "a1", "第一章", 1, 0)];
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &annotations, &mut base).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    annotations[0].note = "S".into();
+    annotations[0].note_updated_at = NOW + 50;
+    annotations[0].updated_at = NOW + 50;
+
+    let disk = fs.read_to_string(&path).unwrap().replacen("## 第一章", "第一次其他修改\n\n## 第一章", 1);
+    fs.write_atomic_str(&path, &disk).unwrap();
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 100).unwrap();
+    assert_eq!(annotations[0].note, "S");
+    let disk = fs.read_to_string(&path).unwrap().replacen("## 第一章", "第二次其他修改\n\n## 第一章", 1);
+    fs.write_atomic_str(&path, &disk).unwrap();
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 200).unwrap();
+
+    assert_eq!(annotations[0].note, "S");
+}
+
+#[test]
+fn unpushed_new_annotation_is_not_deleted_by_second_pull() {
+    let fs = MemBookFs::new();
+    let sync = engine(&fs);
+    let id = BookId::new("bk_unpushed_new");
+    let mut annotations = vec![];
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &annotations, &mut base).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    annotations.push(annotation(&id, "new", "第一章", 1, 0));
+
+    let disk = fs.read_to_string(&path).unwrap().replace("# 《测试书》读书笔记", "# 《测试书》读书笔记\n\n第一次手写");
+    fs.write_atomic_str(&path, &disk).unwrap();
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 100).unwrap();
+    let disk = fs.read_to_string(&path).unwrap().replace("第一次手写", "第二次手写");
+    fs.write_atomic_str(&path, &disk).unwrap();
+    sync.pull_from_markdown(&outcome.note_path, &mut annotations, &mut base, NOW + 200).unwrap();
+
+    assert!(!annotations[0].deleted);
+    assert!(!base.records.contains_key("new"));
+}
+
+#[test]
+fn deleted_callout_collapses_blank_lines_but_keeps_chapter_by_default() {
+    let fs = MemBookFs::new();
+    let sync = engine(&fs);
+    let id = BookId::new("bk_keep_empty_chapter");
+    let first = annotation(&id, "a1", "第一章", 1, 0);
+    let second = annotation(&id, "a2", "第二章", 2, 0);
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &[first.clone(), second.clone()], &mut base).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    let mut first = first;
+    first.deleted = true;
+    first.updated_at = NOW + 1;
+
+    sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &[first, second], &mut base).unwrap();
+    let text = fs.read_to_string(&path).unwrap();
+    assert!(text.contains("## 第一章\n\n## 第二章"), "{text}");
+    assert!(!text.contains("ann=a1"));
+}
+
+#[test]
+fn prune_empty_chapters_removes_only_headings_without_callouts_or_handwriting() {
+    let fs = MemBookFs::new();
+    let sync = NoteSyncEngine::new(
+        fs.clone(),
+        PathBuf::from("/lib"),
+        NoteSyncConfig { prune_empty_chapters: true, ..Default::default() },
+    );
+    let id = BookId::new("bk_prune_empty_chapter");
+    let empty = annotation(&id, "empty", "空章", 1, 0);
+    let handwritten = annotation(&id, "written", "有手写内容", 2, 0);
+    let remaining = annotation(&id, "remaining", "保留章", 3, 0);
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(
+        &book_meta("测试书"),
+        &sidecar(&id, "测试书"),
+        "书架/test.epub",
+        &[empty.clone(), handwritten.clone(), remaining.clone()],
+        &mut base,
+    ).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    let text = fs.read_to_string(&path).unwrap().replace("## 有手写内容\n\n", "## 有手写内容\n\n章节小结：必须保留\n\n");
+    fs.write_atomic_str(&path, &text).unwrap();
+    let mut empty = empty;
+    empty.deleted = true;
+    empty.updated_at = NOW + 1;
+    let mut handwritten = handwritten;
+    handwritten.deleted = true;
+    handwritten.updated_at = NOW + 1;
+
+    sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &[empty, handwritten, remaining], &mut base).unwrap();
+    let text = fs.read_to_string(&path).unwrap();
+    assert!(!text.contains("## 空章"), "{text}");
+    assert!(text.contains("## 有手写内容\n\n章节小结：必须保留\n\n## 保留章"), "{text}");
+    assert!(!text.contains("ann=empty"));
+    assert!(!text.contains("ann=written"));
+    assert!(text.contains("ann=remaining"));
+}

@@ -256,7 +256,7 @@ impl<F: BookFs> NoteSyncEngine<F> {
             let Some(ann) = by_id.get(callout.link.ann_id.as_str()).copied() else { continue };
             known.insert(ann.id.as_str());
             if ann.deleted {
-                content.replace_range(callout.byte_range.0..callout.byte_range.1, "");
+                remove_callout(&mut content, callout.byte_range);
                 outcome.removed += 1;
                 continue;
             }
@@ -270,6 +270,9 @@ impl<F: BookFs> NoteSyncEngine<F> {
         for ann in active.iter().filter(|ann| !known.contains(ann.id.as_str())) {
             insert_annotation(&mut content, ann, &active);
             outcome.added += 1;
+        }
+        if self.config.prune_empty_chapters {
+            prune_empty_chapters(&mut content);
         }
 
         let fm = render_frontmatter(original_frontmatter.as_deref(), meta, sidecar, epub_rel_path, &note_rel_path, now)?;
@@ -355,17 +358,7 @@ impl<F: BookFs> NoteSyncEngine<F> {
             let side_note_changed = side_note_hash != record.synced_note_hash;
             let side_color_changed = ann.color != record.synced_color;
             if let Some(callout) = callouts.get(ann.id.as_str()) {
-                let raw_callout = &content[callout.byte_range.0..callout.byte_range.1];
-                let combined = format!("{}\n\n{}", callout.quote, callout.note);
-                let md_note = if !raw_callout.contains("**批注**") && !callout.note.is_empty() && combined == ann.quote {
-                    String::new()
-                } else if !raw_callout.contains("**批注**") && !callout.note.is_empty()
-                    && let Some(note) = combined.strip_prefix(&format!("{}\n\n", ann.quote))
-                {
-                    note.to_string()
-                } else {
-                    callout.note.clone()
-                };
+                let md_note = markdown_note_for_annotation(&content, callout, ann);
                 let md_note_changed = markdown::sha256(md_note.as_bytes()) != record.synced_note_hash;
                 let md_color_changed = callout.link.color.is_some_and(|color| color != record.synced_color);
                 let mut changed = false;
@@ -405,17 +398,24 @@ impl<F: BookFs> NoteSyncEngine<F> {
         baseline.file_mtime_ms = file_mtime_ms;
         baseline.last_written_file_hash = file_hash;
         baseline.last_sync_at = now;
-        baseline.records = annotations
+        baseline.records = callouts
             .iter()
-            .filter(|ann| ann.book_id == baseline.book_id && !ann.deleted)
-            .map(|ann| {
+            .map(|(id, callout)| {
+                let ann = annotations.iter().find(|ann| ann.id == *id);
+                let note = ann.map_or_else(|| callout.note.clone(), |ann| markdown_note_for_annotation(&content, callout, ann));
+                let color = callout
+                    .link
+                    .color
+                    .or_else(|| old_records.get(*id).map(|record| record.synced_color))
+                    .or_else(|| ann.map(|ann| ann.color))
+                    .unwrap_or_default();
                 let record = AnnotationSyncRecord {
-                    ann_id: ann.id.clone(),
-                    synced_note_hash: markdown::sha256(ann.note.as_bytes()),
-                    synced_color: ann.color,
+                    ann_id: (*id).to_string(),
+                    synced_note_hash: markdown::sha256(note.as_bytes()),
+                    synced_color: color,
                     last_sync_at: now,
                 };
-                (ann.id.clone(), record)
+                ((*id).to_string(), record)
             })
             .collect();
         self.save_baseline(baseline)?;
@@ -430,6 +430,62 @@ impl<F: BookFs> NoteSyncEngine<F> {
     /// Render a single [`Annotation`] into its canonical Quiet Markdown callout block.
     pub fn format_annotation_callout(ann: &Annotation) -> Result<String> {
         Ok(markdown::format_callout(ann))
+    }
+}
+
+fn remove_callout(content: &mut String, range: (usize, usize)) {
+    let lines = markdown::lines(content);
+    let mut remove_start = range.0;
+    for line in lines.iter().rev().filter(|line| line.end <= range.0) {
+        if !line.text.trim().is_empty() {
+            break;
+        }
+        remove_start = line.start;
+    }
+    let mut remove_end = range.1;
+    for line in lines.iter().filter(|line| line.start >= range.1) {
+        if !line.text.trim().is_empty() {
+            break;
+        }
+        remove_end = line.end;
+    }
+    let collapsed_blanks = remove_start < range.0 || remove_end > range.1;
+    let separator = if collapsed_blanks && remove_start > 0 && remove_end < content.len() {
+        if content.contains("\r\n") { "\r\n" } else { "\n" }
+    } else {
+        ""
+    };
+    content.replace_range(remove_start..remove_end, separator);
+}
+
+fn prune_empty_chapters(content: &mut String) {
+    let headings = markdown::headings(content);
+    let mut ranges = Vec::new();
+    for heading in headings.iter().filter(|heading| heading.level == 2) {
+        let section_end = headings
+            .iter()
+            .find(|next| next.start >= heading.end && next.level <= 2)
+            .map_or(content.len(), |next| next.start);
+        if content[heading.end..section_end].trim().is_empty() {
+            ranges.push((heading.start, section_end));
+        }
+    }
+    for (start, end) in ranges.into_iter().rev() {
+        content.replace_range(start..end, "");
+    }
+}
+
+fn markdown_note_for_annotation(content: &str, callout: &ParsedCalloutNote, ann: &Annotation) -> String {
+    let raw_callout = &content[callout.byte_range.0..callout.byte_range.1];
+    let combined = format!("{}\n\n{}", callout.quote, callout.note);
+    if !raw_callout.contains("**批注**") && !callout.note.is_empty() && combined == ann.quote {
+        String::new()
+    } else if !raw_callout.contains("**批注**") && !callout.note.is_empty()
+        && let Some(note) = combined.strip_prefix(&format!("{}\n\n", ann.quote))
+    {
+        note.to_string()
+    } else {
+        callout.note.clone()
     }
 }
 
