@@ -98,69 +98,148 @@ pub struct ResolvedRange {
     pub confidence: AnchorMatch,
 }
 
+/// Construct a semantic anchor from concrete chapter offsets, including the
+/// 24 Unicode scalar values of context on either side of the selection.
+pub fn build_anchor(chapter: &BookChapter, start_block: usize, start_utf8: usize, end_block: usize, end_utf8: usize) -> Option<TextAnchor> {
+    let text = IndexedText::new(chapter);
+    let start = text.global_offset(start_block, start_utf8)?;
+    let end = text.global_offset(end_block, end_utf8)?;
+    if start > end || end_block < start_block || !text.text.is_char_boundary(start) || !text.text.is_char_boundary(end) {
+        return None;
+    }
+    let prefix_ctx = text.text[..start].chars().rev().take(24).collect::<Vec<_>>().into_iter().rev().collect();
+    let exact_quote = text.text[start..end].to_string();
+    let suffix_ctx = text.text[end..].chars().take(24).collect();
+    Some(TextAnchor {
+        spine_href: chapter.href.clone(),
+        start_block,
+        start_utf8,
+        end_block,
+        end_utf8,
+        prefix_ctx,
+        exact_quote,
+        suffix_ctx,
+        cfi: None,
+    })
+}
+
 /// Resolve a [`TextAnchor`] onto concrete block and UTF-8 byte offsets in `chapter`.
 ///
-/// Phase 0 provides exact-offset validation plus a basic single-block substring
-/// check; Agent A replaces/extends this with context-scored and fuzzy matching.
+/// Exact offsets are tried first. If reparsing shifted blocks or bytes, exact
+/// quote matches near the old block are scored by prefix/suffix context before
+/// a whole-chapter fallback search.
 pub fn resolve_anchor(chapter: &BookChapter, anchor: &TextAnchor) -> Option<ResolvedRange> {
     if !anchor.spine_href.is_empty() && !chapter.href.is_empty() && anchor.spine_href != chapter.href {
         return None;
     }
-    if anchor.start_block > anchor.end_block || anchor.end_block >= chapter.blocks.len() {
+    let text = IndexedText::new(chapter);
+    if let Some(range) = text.exact_range(anchor) {
+        return Some(range);
+    }
+    if anchor.exact_quote.is_empty() || text.text.is_empty() {
         return None;
     }
-    let start_text = chapter.blocks[anchor.start_block].plain_text();
-    let end_text = if anchor.start_block == anchor.end_block {
-        start_text.clone()
-    } else {
-        chapter.blocks[anchor.end_block].plain_text()
-    };
-
-    let valid_bounds = anchor.start_utf8 <= start_text.len()
-        && anchor.end_utf8 <= end_text.len()
-        && start_text.is_char_boundary(anchor.start_utf8)
-        && end_text.is_char_boundary(anchor.end_utf8)
-        && (anchor.start_block < anchor.end_block || anchor.start_utf8 <= anchor.end_utf8);
-
-    if valid_bounds {
-        let matched = if anchor.exact_quote.is_empty() {
-            true
-        } else if anchor.start_block == anchor.end_block {
-            start_text[anchor.start_utf8..anchor.end_utf8] == anchor.exact_quote
-        } else {
-            let mut extracted = String::from(&start_text[anchor.start_utf8..]);
-            for idx in (anchor.start_block + 1)..anchor.end_block {
-                extracted.push('\n');
-                extracted.push_str(&chapter.blocks[idx].plain_text());
-            }
-            extracted.push('\n');
-            extracted.push_str(&end_text[..anchor.end_utf8]);
-            extracted == anchor.exact_quote
-        };
-        if matched {
-            return Some(ResolvedRange {
-                start_block: anchor.start_block,
-                start_utf8: anchor.start_utf8,
-                end_block: anchor.end_block,
-                end_utf8: anchor.end_utf8,
-                confidence: AnchorMatch::Exact,
-            });
+    let mut candidates = Vec::new();
+    for (start, _) in text.text.match_indices(&anchor.exact_quote) {
+        let end = start + anchor.exact_quote.len();
+        let Some(range) = text.range_at(start, end, AnchorMatch::Fuzzy) else { continue; };
+        let distance = range.start_block.abs_diff(anchor.start_block);
+        let prefix_score = matching_reversed_chars(&text.text[..start], &anchor.prefix_ctx);
+        let suffix_score = matching_chars(&text.text[end..], &anchor.suffix_ctx);
+        candidates.push(Candidate { range, distance, context_score: prefix_score + suffix_score });
+    }
+    let best = candidates.iter().min_by(|a, b| {
+        b.context_score.cmp(&a.context_score)
+            .then_with(|| (b.distance <= 2).cmp(&(a.distance <= 2)))
+            .then_with(|| a.distance.cmp(&b.distance))
+    });
+    best.map(|candidate| {
+        let mut range = candidate.range.clone();
+        if anchor.prefix_ctx.is_empty() && anchor.suffix_ctx.is_empty() && range.start_block == anchor.start_block {
+            range.confidence = AnchorMatch::Context;
         }
+        range
+    })
+}
+
+#[derive(Clone)]
+struct Candidate {
+    range: ResolvedRange,
+    distance: usize,
+    context_score: usize,
+}
+
+struct IndexedBlock {
+    start: usize,
+    len: usize,
+}
+
+struct IndexedText {
+    text: String,
+    blocks: Vec<IndexedBlock>,
+}
+
+impl IndexedText {
+    fn new(chapter: &BookChapter) -> Self {
+        let mut text = String::new();
+        let mut blocks = Vec::with_capacity(chapter.blocks.len());
+        for (index, block) in chapter.blocks.iter().enumerate() {
+            if index > 0 { text.push('\n'); }
+            let start = text.len();
+            let value = block.plain_text();
+            text.push_str(&value);
+            blocks.push(IndexedBlock { start, len: value.len() });
+        }
+        Self { text, blocks }
     }
 
-    if !anchor.exact_quote.is_empty()
-        && let Some(pos) = start_text.find(&anchor.exact_quote)
-    {
-        return Some(ResolvedRange {
-            start_block: anchor.start_block,
-            start_utf8: pos,
-            end_block: anchor.start_block,
-            end_utf8: pos + anchor.exact_quote.len(),
-            confidence: AnchorMatch::Context,
-        });
+    fn global_offset(&self, block: usize, utf8: usize) -> Option<usize> {
+        let indexed = self.blocks.get(block)?;
+        if utf8 > indexed.len { return None; }
+        Some(indexed.start + utf8)
     }
 
-    None
+    fn exact_range(&self, anchor: &TextAnchor) -> Option<ResolvedRange> {
+        if anchor.start_block > anchor.end_block { return None; }
+        let start = self.global_offset(anchor.start_block, anchor.start_utf8)?;
+        let end = self.global_offset(anchor.end_block, anchor.end_utf8)?;
+        if start > end || end > self.text.len() || !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) {
+            return None;
+        }
+        if self.text[start..end] != anchor.exact_quote { return None; }
+        self.range_at(start, end, AnchorMatch::Exact)
+    }
+
+    fn range_at(&self, start: usize, end: usize, confidence: AnchorMatch) -> Option<ResolvedRange> {
+        if start > end || end > self.text.len() || !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) {
+            return None;
+        }
+        let (start_block, start_utf8) = self.locate(start)?;
+        let (end_block, end_utf8) = self.locate(end)?;
+        if start_block > end_block { return None; }
+        Some(ResolvedRange { start_block, start_utf8, end_block, end_utf8, confidence })
+    }
+
+    fn locate(&self, offset: usize) -> Option<(usize, usize)> {
+        for (index, block) in self.blocks.iter().enumerate() {
+            let block_end = block.start + block.len;
+            if offset >= block.start && offset <= block_end {
+                let utf8 = offset - block.start;
+                if utf8 <= block.len {
+                    return Some((index, utf8));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn matching_reversed_chars(actual: &str, expected: &str) -> usize {
+    actual.chars().rev().zip(expected.chars().rev()).take_while(|(a, b)| a == b).count()
+}
+
+fn matching_chars(actual: &str, expected: &str) -> usize {
+    actual.chars().zip(expected.chars()).take_while(|(a, b)| a == b).count()
 }
 
 #[cfg(test)]
