@@ -155,6 +155,7 @@ impl Workspace {
             self.current = None;
             self.editor = None;
             self.editor_sub = None;
+            self.clear_reader();
             if self.view == View::Doc { self.view = View::Default; }
         }
         if inside(self, &self.folder_current) {
@@ -270,7 +271,7 @@ impl Workspace {
 
     fn left_tops(&mut self, cx: &mut Context<Self>) {
         let gone = |w: &Self, id: &Option<String>| id.as_deref().is_some_and(|id| w.store.top_of(id).is_none_or(|k| w.store.top_path(&k).is_none()));
-        if gone(self, &self.current) { self.current = None; self.editor = None; self.editor_sub = None; self.unsaved = false; self.save_task = None; if self.view == View::Doc { self.view = View::Default; } }
+        if gone(self, &self.current) { self.current = None; self.editor = None; self.editor_sub = None; self.clear_reader(); self.unsaved = false; self.save_task = None; if self.view == View::Doc { self.view = View::Default; } }
         if gone(self, &self.folder_current) { self.folder_current = None; if self.view == View::Folder { self.view = View::Default; } }
         self.entries.set(self.store.listed_rows());
         self.trash = self.store.list_trash();

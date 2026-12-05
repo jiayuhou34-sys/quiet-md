@@ -776,6 +776,7 @@ fn kind_class(e: &Entry) -> u8 {
         DocKind::Doc => if e.meta.markdown { 2 } else { 1 },
         DocKind::Board => 3,
         DocKind::Table => 4,
+        DocKind::Book => 5,
     }
 }
 
@@ -1427,6 +1428,11 @@ impl Workspace {
                 // A 数据库: its grid's top-left, the rows the card has room for.
                 if e.meta.kind == crate::store::DocKind::Table {
                     return p.children(thumb.blocks.first().and_then(|b| thumb.grids.get(&b.id)).map(|g| g.element(bs::SCALE, h - pad - 28.)));
+                }
+                if e.meta.kind == crate::store::DocKind::Book {
+                    return p.child(div().flex_1().w_full().flex().flex_col().items_center().justify_center().gap(px(6.))
+                        .child(icon("file-text", 28., Theme::text_placeholder()))
+                        .child(div().text_size(px(11.)).text_color(Theme::text_placeholder()).child("EPUB")));
                 }
                 for (i, block) in thumb.blocks.iter().enumerate() {
                     let (mt, _) = bs::gap(&block.kind);

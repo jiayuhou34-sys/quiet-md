@@ -137,6 +137,8 @@ pub enum DocKind {
     /// 数据表: a `.sqlite` file (`table::sqlite`). Read and written by the
     /// table itself; the store only knows it as a page holding one 数据表 block.
     Table,
+    /// 电子书: a `.epub` file, read-only to the store (opened by `quiet_reader`).
+    Book,
 }
 
 impl DocKind {
@@ -148,6 +150,7 @@ impl DocKind {
             DocKind::Doc => if markdown { "md" } else { "xml" },
             DocKind::Board => "excalidraw",
             DocKind::Table => "sqlite",
+            DocKind::Book => "epub",
         }
     }
 
@@ -159,6 +162,8 @@ impl DocKind {
 
 /// A 数据表 file, by its name.
 fn table_file(p: &Path) -> bool { p.file_name().and_then(|n| n.to_str()).and_then(DocKind::of_name).is_some_and(|k| k.0 == DocKind::Table) }
+/// An EPUB book file, by its name.
+fn book_file(p: &Path) -> bool { p.file_name().and_then(|n| n.to_str()).and_then(DocKind::of_name).is_some_and(|k| k.0 == DocKind::Book) }
 
 fn catalogue_closed_default() -> bool { true }
 
@@ -1628,6 +1633,8 @@ impl Store {
 
     /// The folder this library is.
     pub fn top_dir(&self) -> &Path { &self.top_dir }
+    /// This device's id in the library.
+    pub fn device_id(&self) -> &str { &self.me.id }
 
     /// Whether `id` is in this library's 回收站, as the disk has it: a
     /// writer of its own (`tree_writer`) may have put it there meanwhile.
@@ -2308,6 +2315,7 @@ impl Store {
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
         if self.kind(id) == DocKind::Board { return crate::whiteboard::parse_file(text, &self.markdown_title(id)); }
         if self.kind(id) == DocKind::Table { return Ok(crate::table::file_doc(&self.markdown_title(id), &self.index[id].rel)); }
+        if self.kind(id) == DocKind::Book { return Ok(Document { title: crate::model::RichText::plain(self.markdown_title(id)), ..Default::default() }); }
         if !self.is_markdown(id) {
             let mut doc = docxml::parse(text)?;
             if text.contains("href=") { self.links_to_ids(&self.doc_dir(id), &mut doc); }
@@ -2342,7 +2350,7 @@ impl Store {
     /// (`MarkdownLoad::run`) and finish with `finish_markdown_load`. None for anything else, which
     /// `load_for_edit` reads as before, its errors included.
     pub fn markdown_load(&self, id: &str) -> Option<MarkdownLoad> {
-        if !self.index.contains_key(id) || !self.is_markdown(id) || matches!(self.kind(id), DocKind::Board | DocKind::Table) { return None }
+        if !self.index.contains_key(id) || !self.is_markdown(id) || !self.kind(id).is_doc() { return None }
         let path = self.path(id);
         if crate::vfs::is_dataless(&path) || crate::vfs::metadata(&path).ok()?.len() < OFF_THREAD_BYTES { return None }
         Some(MarkdownLoad { title: self.markdown_title(id), base: self.base(id), path })
@@ -2423,7 +2431,7 @@ impl Store {
     /// it: (source, path relative to its folder).
     fn serialize_with_copies(&self, id: &str, doc: &Document, disk: Option<&str>) -> (String, Vec<(PathBuf, String)>) {
         if self.kind(id) == DocKind::Board { return (crate::whiteboard::write_file(doc), vec![]); }
-        if self.kind(id) == DocKind::Table { return (String::new(), vec![]); }
+        if matches!(self.kind(id), DocKind::Table | DocKind::Book) { return (String::new(), vec![]); }
         if !self.is_markdown(id) {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
@@ -2681,11 +2689,11 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells
-                    let table = table_file(&p);
-                    let Ok(text) = (if table { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
-                    let doc = if table { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
-                    let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
+                    // a 数据表 / 电子书 is not text: its words come from the file's cells (or none for epub)
+                    let (table, book) = (table_file(&p), book_file(&p));
+                    let Ok(text) = (if table || book { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
+                    let doc = if table || book { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
+                    let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else if book { String::new() } else { doc.plain_text() };
                     let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc) };
                     if let Some((t, len)) = stamp { self.parsed.insert(id.clone(), (t, len, parsed.clone())); }
                     parsed
@@ -3209,11 +3217,11 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells
-                    let table = table_file(&p);
-                    let Ok(text) = (if table { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
-                    let doc = if table { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
-                    let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
+                    // a 数据表 / 电子书 is not text: its words come from the file's cells (or none for epub)
+                    let (table, book) = (table_file(&p), book_file(&p));
+                    let Ok(text) = (if table || book { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
+                    let doc = if table || book { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
+                    let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else if book { String::new() } else { doc.plain_text() };
                     let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc) };
                     if let Some((t, len)) = stamp { self.parsed.insert(id.clone(), (t, len, parsed.clone())); reparsed = true; }
                     parsed
@@ -3368,8 +3376,9 @@ impl Store {
 
     fn read_doc_text(&self, id: &str) -> Result<String> {
         let p = self.path(id);
-        // a 数据表 is not text: the table reads its own file
+        // a 数据表 / 电子书 is not text: the table/reader reads its own file
         if self.kind(id) == DocKind::Table { anyhow::ensure!(p.fs_exists(), "数据库文件已不在原处，可能已被移动或删除"); return Ok(String::new()); }
+        if self.kind(id) == DocKind::Book { anyhow::ensure!(p.fs_exists(), "电子书文件已不在原处，可能已被移动或删除"); return Ok(String::new()); }
         anyhow::ensure!(!crate::vfs::is_dataless(&p), NOT_DOWNLOADED);
         match crate::vfs::read_to_string(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && layout::placeholder(&p).is_some_and(|ph| ph.fs_exists()) => {
@@ -3407,7 +3416,7 @@ impl Store {
     /// the baseline: the caller keeps what it shows and tries again later.
     pub fn refresh_external(&self, id: &str) -> Result<Option<Document>> {
         let kind = self.kind(id);
-        if kind == DocKind::Table { return Ok(None) }
+        if matches!(kind, DocKind::Table | DocKind::Book) { return Ok(None) }
         let disk = self.read_doc_text(id)?;
         if self.loaded.borrow().get(id).is_none_or(|base| base == &disk) { return Ok(None) }
         // An empty `.excalidraw` reads as an empty board: here it is a writer between truncating and writing.
@@ -3445,8 +3454,8 @@ impl Store {
     /// the newest adds nothing. Best-effort, as every snapshot. `budget`: the library's history
     /// is put back under its budget now, else by the caller once after many (`versions::fit_budget`).
     pub(crate) fn keep_version(&self, id: &str, previous: &str, force: bool, budget: bool) {
-        // As a save keeps them: not a 本机文件's, a 数据表 its own way.
-        if self.index.get(id).is_none_or(Meta::local) || self.kind(id) == DocKind::Table { return }
+        // As a save keeps them: not a 本机文件's, a 数据表 or 电子书 its own way.
+        if self.index.get(id).is_none_or(Meta::local) || matches!(self.kind(id), DocKind::Table | DocKind::Book) { return }
         let ext = if self.is_markdown(id) { "md" } else { "xml" };
         let base = self.history_base();
         let _ = crate::versions::snapshot_unbudgeted(&base, id, ext, previous.as_bytes(), crate::time::now_ms(), self.settings().history_limit(), force);
@@ -3574,6 +3583,7 @@ impl Store {
     }
 
     fn write_doc(&mut self, id: &str, doc: &Document) -> Result<Meta> {
+        anyhow::ensure!(self.kind(id) != DocKind::Book, "电子书为只读文件，不能通过文档保存覆盖");
         // A 数据表 writes its own file as it is edited; saving its page only follows the title.
         if self.kind(id) == DocKind::Table {
             let title = doc.title.text.trim().to_string();
@@ -3591,6 +3601,7 @@ impl Store {
     }
 
     fn write_doc_against(&mut self, id: &str, doc: &Document, disk: Option<String>, overwrite: bool) -> Result<Meta> {
+        anyhow::ensure!(self.kind(id) != DocKind::Book, "电子书为只读文件，不能通过文档保存覆盖");
         let (xml, copies) = self.serialize_with_copies(id, doc, disk.as_deref());
         if !overwrite && let Some(previous) = self.loaded.borrow().get(id) {
             let disk = disk.as_deref().ok_or_else(|| anyhow::anyhow!("文档文件已不在原处，可能已被移动或删除"))?;
@@ -3746,18 +3757,17 @@ impl Store {
         Ok(id)
     }
 
-    /// 创建副本 of a 数据表 (`duplicate`): its file copied under `title` into folder `parent`.
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn copy_table_in(&mut self, src: &str, title: &str, parent: Option<&str>) -> Result<String> {
-        anyhow::ensure!(!self.flat && self.kind(src) == DocKind::Table, "不是数据库");
+    /// 创建副本 of a binary library file (数据表 / 电子书): its file copied under `title` into folder `parent`.
+    pub(super) fn copy_raw_in(&mut self, src: &str, kind: DocKind, title: &str, parent: Option<&str>) -> Result<String> {
+        anyhow::ensure!(!self.flat && self.kind(src) == kind, "文件类型不匹配");
         let id = uuid::Uuid::new_v4().to_string();
         let lock = self.begin_write()?;
         self.validate_folder(None, parent)?;
         let t = now();
         let dir = self.folder_rel(parent);
-        let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(title), Some(DocKind::Table.ext(false)), None));
+        let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(title), Some(kind.ext(false)), None));
         let from = self.path(src);
-        self.index.insert(id.clone(), Meta { created: t, modified: t, opened: t, rel, ..Default::default() });
+        self.index.insert(id.clone(), Meta { created: t, modified: t, opened: t, rel, kind, ..Default::default() });
         derive_tree(&mut self.index);
         if let Err(e) = crate::vfs::copy(&from, self.path(&id)).map_err(anyhow::Error::from).and_then(|_| self.save_index()) { self.index.remove(&id); return Err(e); }
         self.record_file_change(&id, None);
@@ -4305,6 +4315,7 @@ impl Store {
     /// Parse a snapshot into a document, for 另存副本. A 数据表's is its page
     /// showing the snapshot file itself (which opens read-only, being history).
     pub fn version_document(&self, id: &str, name: &str) -> Result<Document> {
+        anyhow::ensure!(self.kind(id) != DocKind::Book, "电子书不支持版本历史");
         if self.kind(id) == DocKind::Table {
             let p = crate::versions::path(&self.history_base(), id, name, false)?;
             anyhow::ensure!(p.fs_exists(), "历史版本已不存在");
@@ -4350,6 +4361,7 @@ impl Store {
 
     /// The text a version's changes are counted on: a 数据表's rows as lines.
     fn version_body(&self, id: &str, name: Option<&str>) -> Result<String> {
+        anyhow::ensure!(self.kind(id) != DocKind::Book, "电子书不支持版本历史");
         if self.kind(id) == DocKind::Table {
             let p = match name { Some(n) => crate::versions::path(&self.history_base(), id, n, false)?, None => self.path(id) };
             return Ok(crate::table::diff_text(&p));
@@ -4380,6 +4392,7 @@ impl Store {
     /// Restore never loses the present: the current on-disk text becomes a
     /// snapshot first, then the chosen version is parsed for `save` to write.
     pub fn restore_version(&self, id: &str, name: &str) -> Result<Document> {
+        anyhow::ensure!(self.kind(id) != DocKind::Book, "电子书不支持版本历史");
         // a 数据表: its file now kept as a version, then the version's file put in its place
         if self.kind(id) == DocKind::Table {
             let bytes = crate::versions::read_bytes(&self.history_base(), id, name, false)?;
@@ -4398,6 +4411,7 @@ impl Store {
     /// `false` means the text matched the newest snapshot, so nothing was
     /// written — the caller can say so instead of silently doing nothing.
     pub fn save_version_now(&self, id: &str) -> Result<bool> {
+        if self.kind(id) == DocKind::Book { return Ok(false); }
         if self.kind(id) == DocKind::Table { return self.snapshot_table(id, true); }
         let text = crate::vfs::read_to_string(self.path(id))?;
         let ext = if self.is_markdown(id) { "md" } else { "xml" };

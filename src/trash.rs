@@ -825,5 +825,6 @@ mod tests {
         assert_eq!(row_icon(&entry(Meta { markdown: true, ..Default::default() }, None)), RowIcon::Glyph("doc-md"));
         assert_eq!(row_icon(&entry(Meta { kind: DocKind::Board, ..Default::default() }, None)), RowIcon::Glyph("board"));
         assert_eq!(row_icon(&entry(Meta { kind: DocKind::Table, ..Default::default() }, None)), RowIcon::Glyph("doc-table"));
+        assert_eq!(row_icon(&entry(Meta { kind: DocKind::Book, ..Default::default() }, None)), RowIcon::Glyph("file-text"));
     }
 }

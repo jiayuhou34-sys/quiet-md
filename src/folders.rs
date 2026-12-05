@@ -139,6 +139,7 @@ impl Workspace {
         let target = id.to_string();
         if !self.save_before(cx, move |w, window, cx| { w.open_folder(&target, window, cx); }) { return false; }
         self.editor = None;
+        self.clear_reader();
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take() && self.document_peers(&previous, window, cx).is_empty() { self.store.forget_loaded(&previous); }
         if self.folder_current.as_deref() != Some(id) { self.reset_folder_scroll(); }

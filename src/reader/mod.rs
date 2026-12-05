@@ -1,5 +1,6 @@
 mod content;
 mod highlights;
+mod host;
 mod layout;
 mod paged;
 mod paged_view;
@@ -103,6 +104,16 @@ impl ReaderView {
 
     pub fn snapshot(&self) -> &ReaderSnapshot { self.engine.snapshot() }
     pub fn title(&self) -> &str { self.engine.snapshot().meta.as_ref().map(|m| m.title.as_str()).unwrap_or("") }
+    pub fn book_id(&self) -> Option<&quiet_reader::BookId> { self.engine.snapshot().book_id.as_ref() }
+    pub fn current_note_rel_path(&self) -> Option<PathBuf> { self.engine.current_note_rel_path() }
+    pub fn library_root(&self) -> &std::path::Path { self.engine.store().library_root() }
+    pub fn current_note_abs_path(&self) -> Option<PathBuf> { self.current_note_rel_path().map(|rel| self.library_root().join(rel)) }
+
+    pub fn matches_note_path(&self, path: &std::path::Path) -> bool {
+        if self.current_note_abs_path().is_some_and(|abs| abs == path) { return true; }
+        path.starts_with(self.library_root().join(quiet_reader::DEFAULT_NOTES_ROOT_DIR))
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md"))
+    }
 
     pub fn open_at_annotation(&mut self, ann_id: impl Into<String>, cx: &mut Context<Self>) {
         let id = ann_id.into();
@@ -122,6 +133,31 @@ impl ReaderView {
         self.dispatch(ReaderCommand::PullNotesFromDisk, cx);
         self.refresh_note_editor(cx);
         cx.notify();
+    }
+
+    pub fn resolve_book_rel_path(roots: &[PathBuf], book_id: &quiet_reader::BookId) -> Option<(PathBuf, String)> {
+        for root in roots {
+            let store = quiet_reader::ReaderStore::new(VfsBookFs, root.clone(), "");
+            if let Ok(entries) = store.load_index()
+                && let Some(entry) = entries.into_iter().find(|e| e.book_id == *book_id)
+            {
+                return Some((root.clone(), entry.epub_rel_path));
+            }
+        }
+        None
+    }
+
+    pub fn find_annotation_block(doc: &crate::model::Document, ann_id: &str) -> Option<crate::model::BlockId> {
+        let mut target = None;
+        doc.for_each_block(|b| {
+            if target.is_none()
+                && b.text.runs.iter().filter_map(|r| r.marks.link.as_deref())
+                    .any(|u| quiet_reader::NoteLink::parse(u).is_ok_and(|l| l.ann_id == ann_id))
+            {
+                target = Some(b.id);
+            }
+        });
+        target
     }
 
     pub fn set_touch_selection_hook(&mut self, hook: Option<TouchSelectionHook>) { self.compact.touch_selection = hook; }

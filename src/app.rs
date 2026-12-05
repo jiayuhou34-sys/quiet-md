@@ -440,6 +440,9 @@ pub struct Workspace {
     pub entries: crate::entries::Entries,
     pub current: Option<String>,
     pub editor: Option<Entity<Editor>>,
+    pub reader: Option<Entity<crate::reader::ReaderView>>,
+    pub(crate) reader_sub: Option<Subscription>,
+    pub reader_book: Option<(String, std::path::PathBuf)>,
     pub search: Entity<TextField>,
     /// Keyboard highlight inside search results.
     pub search_sel: Option<usize>,
@@ -813,9 +816,12 @@ impl Workspace {
                 if this.update(cx, |w, cx| { let _s = crate::devtools::span("check-folders"); w.check_folders(cx) }).is_err() { break }
                 let (next, now) = shape(folders, dirs(cx)).await;
                 folders = next;
-                let Ok(path) = this.update(cx, |w, _| w.current.as_ref()
-                    .filter(|id| !w.store.file_task_busy() && !w.tree_writes_pending() && w.store.kind(id) != crate::store::DocKind::Table)
-                    .and_then(|id| w.store.file_path(id))) else { break };
+                let Ok(path) = this.update(cx, |w, cx| {
+                    if w.reader.is_some() { return w.reader_watch_path(cx); }
+                    w.current.as_ref()
+                        .filter(|id| !w.store.file_task_busy() && !w.tree_writes_pending() && !matches!(w.store.kind(id), crate::store::DocKind::Table | crate::store::DocKind::Book))
+                        .and_then(|id| w.store.file_path(id))
+                }) else { break };
                 let file = bg.spawn(async move {
                     let path = path?;
                     let meta = fdl_core::vfs::metadata(&path).ok()?;
@@ -888,6 +894,9 @@ impl Workspace {
             entries: entries.into(),
             current: None,
             editor: None,
+            reader: None,
+            reader_sub: None,
+            reader_book: None,
             search,
             search_sel: None,
             // A phone starts on its page; the sidebar is a drawer it opens.
@@ -1048,7 +1057,7 @@ impl Workspace {
         if lost.is_empty() && back.is_empty() { return }
         let in_lost = |w: &Self, id: &Option<String>| id.as_deref().and_then(|id| w.store.top_of(id)).is_some_and(|k| lost.contains(&k));
         if !lost.is_empty() {
-            if in_lost(self, &self.current) { self.current = None; self.editor = None; self.editor_sub = None; if self.view == View::Doc { self.view = View::Default; } }
+            if in_lost(self, &self.current) { self.current = None; self.editor = None; self.editor_sub = None; self.clear_reader(); if self.view == View::Doc { self.view = View::Default; } }
             if in_lost(self, &self.folder_current) || self.folder_current.as_deref().and_then(crate::shared_store::top_of_row).is_some_and(|k| lost.iter().any(|l| l == k)) {
                 self.folder_current = None;
                 if self.view == View::Folder { self.view = View::Default; }
@@ -1083,6 +1092,7 @@ impl Workspace {
                 if w.rename.is_some() || w.move_dlg.is_some() { return }
                 w.entries.set(entries);
                 w.sort();
+                if let Some(reader) = w.reader.clone() { reader.update(cx, |r, cx| r.reload_external_notes(cx)); }
                 cx.notify();
             });
         }).detach();
@@ -1244,6 +1254,7 @@ impl Workspace {
             return false;
         }
         self.downloading = None;
+        if self.store.kind(id) == crate::store::DocKind::Book { return self.open_book(id, window, cx); }
         // A big Markdown page is read and parsed off the main thread first, then opened here.
         let preloaded = self.preloaded.take().filter(|(i, _)| i == id).map(|(_, r)| r);
         if preloaded.is_none() && let Some(job) = self.store.markdown_load(id) {
@@ -1310,7 +1321,7 @@ impl Workspace {
                 this.search.update(cx, |s, cx| s.set_text(q, cx));
                 this.search_sel = this.default_search_sel(cx);
             }
-            EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
+            EditorEvent::OpenRelative(url) => if let Ok(link) = quiet_reader::NoteLink::parse(url) { this.open_book_link(link, window, cx); } else { this.open_relative(url, window, cx); }
             EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
             EditorEvent::OpenDoc(id) => this.open(id, window, cx),
             EditorEvent::OpenDocAt(id, ordinal) => this.open_at(id, *ordinal, window, cx),
@@ -1375,6 +1386,7 @@ impl Workspace {
         self.schedule_view_state(cx);
         if let Some(previous) = &self.current
             && self.document_peers(previous, window, cx).is_empty() { self.store.forget_loaded(previous); }
+        self.clear_reader();
         self.editor = Some(editor);
         self.current = Some(id.to_string());
         // The disk loop looks at the new document's file now (a page read off the main thread may have
@@ -1439,7 +1451,7 @@ impl Workspace {
         if doc.title.text == title { doc.title = Default::default(); }
         if !doc.is_blank() { return }
         match self.store.delete(&id) {
-            Ok(()) => { self.editor = None; self.current = None; }
+            Ok(()) => { self.editor = None; self.clear_reader(); self.current = None; }
             Err(e) => crate::logging::write(&format!("Could not remove the empty quick note: {e:#}")),
         }
     }
@@ -1503,7 +1515,7 @@ impl Workspace {
         // Off the sidebar before its folder goes (nothing is written there afterwards); back with 撤销.
         let taken = if inner.is_empty() { vec![] } else { self.store.take_tops_within(&dirs) };
         if !taken.is_empty() {
-            if self.current.as_ref().is_some_and(|c| self.store.top_of(c).is_none()) { self.save_task = None; self.unsaved = false; self.current = None; self.editor = None; self.editor_sub = None; }
+            if self.current.as_ref().is_some_and(|c| self.store.top_of(c).is_none()) { self.save_task = None; self.unsaved = false; self.current = None; self.editor = None; self.editor_sub = None; self.clear_reader(); }
             self.tops_changed(cx);
         }
         // A selection may span top-level folders: one writer, and one write, per top-level folder.
@@ -1552,6 +1564,7 @@ impl Workspace {
                     w.current = None;
                     w.editor = None;
                     w.editor_sub = None;
+                    w.clear_reader();
                 }
                 w.sync_peers(cx, &listed.entries, Some(&listed.trash));
                 w.entries.set(listed.entries); w.trash = listed.trash;
@@ -1612,6 +1625,7 @@ impl Workspace {
         let Some(id) = self.current.take() else { return };
         self.editor = None;
         self.editor_sub = None;
+        self.clear_reader();
         if self.document_peers(&id, window, cx).is_empty() { self.store.forget_loaded(&id); }
         match self.entries.iter().find(|e| e.id == id).and_then(|e| e.meta.parent.clone()) {
             Some(p) => { self.open_folder(&p, window, cx); }
@@ -1864,8 +1878,9 @@ impl Workspace {
     fn refresh_external(&mut self, on_stack: Option<gpui::WindowId>, cx: &mut Context<Self>) -> bool {
         if self.preview.is_some() || self.store.file_task_busy() || self.tree_writes_pending() || matches!(self.confirm, Some(Confirm::SaveFailed)) { return false }
         let Some(id) = self.current.clone() else { return true };
+        if let Some(reader) = self.reader.clone() { reader.update(cx, |r, cx| r.reload_external_notes(cx)); return true }
         if !self.unsaved { self.follow_moved_links(cx); }
-        if self.store.kind(&id) == crate::store::DocKind::Table { return true }
+        if matches!(self.store.kind(&id), crate::store::DocKind::Table | crate::store::DocKind::Book) { return true }
         if self.unsaved {
             self.flush(cx);
             return true
@@ -1925,6 +1940,7 @@ impl Workspace {
             }
         }
         for ed in crate::table::note_editors(id, None) { ed.update(cx, |e, cx| e.receive_markdown(&core, cx)); }
+        if self.store.is_markdown(id) && let Some(path) = self.store.file_path(id) { self.notify_reader_note_changed(&path, cx); }
     }
 
     /// Write the open document to disk if it has unsaved changes. False when
@@ -1984,6 +2000,7 @@ impl Workspace {
                     }
                 }
                 self.sync_links(cx);
+                if meta.markdown && let Some(path) = self.store.file_path(&id) { self.notify_reader_note_changed(&path, cx); }
                 // A 本机文件 may be an attachment of a page open in another window: its card follows (size, preview).
                 if meta.local() {
                     for peer in Self::other_workspaces(cx) {
@@ -2602,6 +2619,7 @@ impl Render for Workspace {
         let forced_update = crate::update::prompt(window, cx);
         let mode_menu = self.render_mode_menu(cx);
         let main = match self.view {
+            View::Doc if self.reader.is_some() => div().flex_1().min_w_0().h_full().flex().flex_col().children(self.reader.clone()).into_any_element(),
             View::Doc => div()
                 .flex_1()
                 .min_w_0()

@@ -90,10 +90,9 @@ impl Store {
             for k in kids { self.copy_into(&k, (note.as_deref() == Some(&k)).then_some(title), Some(&new), copies)?; }
             return Ok(new);
         }
-        #[cfg(not(target_family = "wasm"))]
-        if m.kind == DocKind::Table {
+        if m.kind == DocKind::Book || (!cfg!(target_family = "wasm") && m.kind == DocKind::Table) {
             let own = title.map_or_else(|| stem_of(base_name(&m.rel)).to_string(), str::to_string);
-            let new = self.copy_table_in(id, &own, parent)?;
+            let new = self.copy_raw_in(id, m.kind, &own, parent)?;
             copies.push((id.to_string(), new.clone()));
             return Ok(new);
         }

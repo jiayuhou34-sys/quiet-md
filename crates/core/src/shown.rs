@@ -11,11 +11,12 @@ use crate::store::DocKind;
 use std::path::Path;
 
 /// The files a folder lists, by extension in any case: their kind, and whether Markdown.
-pub const LIBRARY_FILES: [(&str, DocKind, bool); 6] = [
+pub const LIBRARY_FILES: [(&str, DocKind, bool); 7] = [
     ("xml", DocKind::Doc, false),
     ("md", DocKind::Doc, true), ("markdown", DocKind::Doc, true), ("mdown", DocKind::Doc, true),
     ("excalidraw", DocKind::Board, false),
     ("sqlite", DocKind::Table, false),
+    ("epub", DocKind::Book, false),
 ];
 
 /// Attachments a document shows in place: pictures, and a PDF's first page in 预览视图
@@ -180,7 +181,7 @@ fn glob(p: &[char], s: &[char]) -> bool {
 /// tables; the rest by name. A file still only in iCloud is taken by its name (reading
 /// it would download it).
 pub fn ours(path: &Path, kind: DocKind, markdown: bool) -> bool {
-    if markdown || kind == DocKind::Board || crate::vfs::is_dataless(path) { return true }
+    if markdown || matches!(kind, DocKind::Board | DocKind::Book) || crate::vfs::is_dataless(path) { return true }
     match kind {
         DocKind::Doc => {
             use std::io::Read;
@@ -345,6 +346,7 @@ mod tests {
         assert_eq!(kind_of_name("a.Markdown"), Some((DocKind::Doc, true)));
         assert_eq!(kind_of_name("b.excalidraw"), Some((DocKind::Board, false)));
         assert_eq!(kind_of_name("c.sqlite"), Some((DocKind::Table, false)));
+        assert_eq!(kind_of_name("d.EPUB"), Some((DocKind::Book, false)));
         for n in ["main.rs", ".md", "x.txt", "pic.png", "noext"] { assert_eq!(kind_of_name(n), None, "{n}"); }
     }
 }

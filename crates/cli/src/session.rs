@@ -104,7 +104,7 @@ pub(crate) fn date(secs: u64) -> String { let (y, m, d, h, mi) = fdl_core::time:
 
 pub(crate) fn kind_of(e: &Entry) -> &'static str {
     if e.meta.folder.is_some() { return "folder"; }
-    match e.meta.kind { DocKind::Doc if e.meta.markdown => "md", DocKind::Doc => "doc", DocKind::Board => "board", DocKind::Table => "table" }
+    match e.meta.kind { DocKind::Doc if e.meta.markdown => "md", DocKind::Doc => "doc", DocKind::Board => "board", DocKind::Table => "table", DocKind::Book => "book" }
 }
 
 /// `s` with Windows' backslashes as `/`, which library paths use; elsewhere as it is.
@@ -852,7 +852,7 @@ impl Session {
         let i = self.doc_arg(a)?;
         let (q, with, regex) = (need(a, "find")?.to_string(), arg(a, "with").unwrap_or("").to_string(), flag(a, "regex"));
         if q.is_empty() { return Err(fail("bad_args", "nothing to find")); }
-        if self.docs[i].kind == "board" || self.docs[i].kind == "table" { return Err(fail("bad_kind", format!("{} is a {}: replace text in a document", self.docs[i].path, self.docs[i].kind))); }
+        if matches!(self.docs[i].kind, "board" | "table" | "book") { return Err(fail("bad_kind", format!("{} is a {}: replace text in a document", self.docs[i].path, self.docs[i].kind))); }
         let n = self.edit(i, |core| fdl_core::find::replace_all(core, &q, &with, regex).map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}"))))?;
         Ok(json!({ "path": self.docs[i].path, "replaced": n }))
     }
@@ -1041,7 +1041,7 @@ impl Session {
                 Ok(doc) => {
                     live.extend(doc.asset_sources());
                     doc.for_each_block(|b| if let BlockKind::DataTable(t) = &b.kind { live.push(t.src.clone()) });
-                    if kind == "board" || kind == "table" { continue; }
+                    if matches!(kind, "board" | "table" | "book") { continue; }
                     for l in doc.doc_links() { if !self.all.iter().any(|e| e.id == l.target) { issues.push(json!({ "path": rel, "code": "broken_link", "message": format!("mentions a document that is not in the library: {}", line_text(&l.line)) })); } }
                     if doc.is_blank() { issues.push(json!({ "path": rel, "code": "empty", "message": "the document is empty" })); }
                 }

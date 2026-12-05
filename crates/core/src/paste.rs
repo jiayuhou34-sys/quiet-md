@@ -270,7 +270,7 @@ fn palette_bg(c: (u8, u8, u8, f32)) -> Option<Option<ColorName>> {
 
 pub fn link_ok(h: &str) -> bool {
     let l = h.to_ascii_lowercase();
-    ["http://", "https://", "mailto:", "ftp://"].iter().any(|p| l.starts_with(p))
+    ["http://", "https://", "mailto:", "ftp://", "quiet://book/"].iter().any(|p| l.starts_with(p))
 }
 
 /// Relative Markdown file references, including fragments on the current page.
