@@ -1,6 +1,6 @@
 use crate::editor_theme::{self as doc, Theme};
 use crate::reader::selection::{TextPosition, anchor_range_in_block};
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 use quiet_reader::{Annotation, BlockKind, BookBlock, HighlightColor, InlineSpan, InlineLink, TextAlign, TextAnchor, TextMarks, TypographyConfig};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -10,6 +10,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct TextHit {
     pub layout: TextLayout,
+    pub bounds: Bounds<Pixels>,
     pub display_start: usize,
     pub prefix: usize,
     pub source_len: usize,
@@ -33,7 +34,7 @@ pub type HitMap = Rc<RefCell<BTreeMap<usize, TextHit>>>;
 
 pub fn hit_at(hits: &HitMap, at: Point<Pixels>) -> Option<TextPosition> {
     let hits = hits.borrow();
-    let (block, hit) = hits.iter().filter(|(_, h)| h.layout.bounds().contains(&at)).max_by_key(|(block, _)| **block)?;
+    let (block, hit) = hits.iter().filter(|(_, h)| h.bounds.contains(&at)).max_by_key(|(block, _)| **block)?;
     let mut p = hit.position(at);
     p.block = *block;
     Some(p)
@@ -44,7 +45,7 @@ pub fn nearest_hit_at(hits: &HitMap, at: Point<Pixels>) -> Option<TextPosition> 
     let hits = hits.borrow();
     let (block, hit) = hits.iter().min_by(|(_, a), (_, b)| {
         let distance = |h: &TextHit| {
-            let b = h.layout.bounds();
+            let b = h.bounds;
             let dx: f32 = (b.left() - at.x).max(at.x - b.right()).max(px(0.)).into();
             let dy: f32 = (b.top() - at.y).max(at.y - b.bottom()).max(px(0.)).into();
             dx * dx + dy * dy
@@ -216,7 +217,7 @@ pub fn display_block(
         let marks = if a < prefix_len { TextMarks::default() } else { marks_at(&block.spans, source_a) };
         let mut color = if marks.link.is_some() { Theme::link() } else if marks.code { Theme::text_code() } else { Theme::text() };
         let selected = selection.is_some_and(|s| covers(s, block_index, source_a, source_b));
-        let highlighted = annotations.iter().filter(|ann| !ann.deleted && covers(&ann.anchor, block_index, source_a, source_b)).last();
+        let highlighted = annotations.iter().rfind(|ann| !ann.deleted && covers(&ann.anchor, block_index, source_a, source_b));
         let background = if selected { Some(Theme::selection()) } else { highlighted.map(|a| highlight_fill(a.color)) };
         if background.is_some() { color = crate::theme::on_mark(color); }
         let mut run = text_run(b - a, &marks, typography, color, background);
@@ -236,10 +237,19 @@ pub fn display_block(
     DisplayBlock { text: shown, runs, prefix: prefix_len, font_size, line_height, align: block.align, scripts }
 }
 
+struct HitTarget {
+    hits: HitMap,
+    block: usize,
+    display_start: usize,
+    prefix: usize,
+    source_len: usize,
+}
+
 pub struct ReaderText {
     text: StyledText,
     scripts: Vec<Script>,
     font_size: f32,
+    hit: Option<HitTarget>,
 }
 
 pub struct ScriptPlacement { line: ShapedLine, at: Point<Pixels>, height: Pixels }
@@ -259,6 +269,15 @@ impl Element for ReaderText {
         self.text.prepaint(id, inspector, bounds, state, window, cx);
         let size = px(self.font_size * 0.75);
         let layout = self.text.layout().clone();
+        if let Some(target) = &self.hit {
+            target.hits.borrow_mut().insert(target.block, TextHit {
+                layout: layout.clone(),
+                bounds,
+                display_start: target.display_start,
+                prefix: target.prefix,
+                source_len: target.source_len,
+            });
+        }
         self.scripts.iter().filter_map(|script| {
             let at = layout.position_for_index(script.range.start)?;
             let text = crate::reader::content::script_line_text(&script.text);
@@ -279,8 +298,8 @@ impl Element for ReaderText {
 
 pub fn text_element(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: &HitMap) -> ReaderText {
     let styled = StyledText::new(display.text.clone()).with_runs(display.runs.clone());
-    hits.borrow_mut().insert(block, TextHit { layout: styled.layout().clone(), display_start, prefix: display.prefix, source_len });
-    ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size }
+    let hit = Some(HitTarget { hits: hits.clone(), block, display_start, prefix: display.prefix, source_len });
+    ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size, hit }
 }
 
 pub fn inline_text(spans: &[InlineSpan], typography: &TypographyConfig) -> ReaderText {
@@ -295,7 +314,7 @@ pub fn inline_text(spans: &[InlineSpan], typography: &TypographyConfig) -> Reade
     };
     let display = display_block(&block, 0, typography, &[], None, None);
     let styled = StyledText::new(display.text.clone()).with_runs(display.runs.clone());
-    ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size }
+    ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size, hit: None }
 }
 
 pub fn text_container(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: &HitMap) -> Div {

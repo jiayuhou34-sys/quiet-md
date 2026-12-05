@@ -1,6 +1,6 @@
 use crate::design::{Button, ButtonSize, ButtonVariant, Popover, Swatch, Textarea, color};
 use crate::reader::popover::{LogicalRect, LogicalSize, compute_popover_rect};
-use crate::reader::{ReaderView, SafeAreaInsets, highlight_fill};
+use crate::reader::{ReaderView, SafeAreaInsets, highlight_ink};
 use gpui::{prelude::FluentBuilder, *};
 use quiet_reader::{HighlightColor, ReaderChromeMode};
 
@@ -31,7 +31,7 @@ pub fn annotation_popover(reader: &ReaderView, state: &AnnotationPopoverState, m
     let mut top = div().flex_none().flex().items_center().gap(px(4.));
     for color in HighlightColor::ALL {
         let id = id.clone();
-        top = top.child(Swatch::new(format!("reader-popover-color-{}", color.as_str()), highlight_fill(color)).sized(20.).selected(annotation.color == color)
+        top = top.child(Swatch::new(format!("reader-popover-color-{}", color.as_str()), highlight_ink(color)).sized(20.).selected(annotation.color == color)
             .on_click(cx.listener(move |reader, _, _, cx| reader.set_annotation_color(&id, color, cx))));
     }
     if state.ids.len() > 1 {

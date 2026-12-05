@@ -28,8 +28,10 @@ impl PagedViewport {
 
     pub fn reflow(&mut self, chapter: &BookChapter, typography: &TypographyConfig, viewport_width: f32, viewport_height: f32, window: &Window) {
         let columns = if viewport_width >= 1100. { 2 } else { 1 };
-        let width = ((viewport_width - if columns == 2 { 32. } else { 0. }) / columns as f32).min(typography.content_width).max(160.);
-        let key = ReflowKey { href: chapter.href.clone(), width: width.to_bits(), height: viewport_height.to_bits(), typography: typography.clone() };
+        let col_width = ((viewport_width - if columns == 2 { 16. } else { 0. }) / columns as f32).min(typography.content_width);
+        let width = (col_width - 56.).max(160.);
+        let page_height = (viewport_height - 48.).max(80.);
+        let key = ReflowKey { href: chapter.href.clone(), width: width.to_bits(), height: page_height.to_bits(), typography: typography.clone() };
         if self.key.as_ref() == Some(&key) && self.columns == columns && !self.pages.is_empty() { return }
         let anchor = self.top_anchor(chapter);
         self.columns = columns;
@@ -38,18 +40,23 @@ impl PagedViewport {
             let (gap_before, gap_after) = gap_for(block, typography);
             if is_atomic(block) {
                 let height = match &block.kind {
-                    BlockKind::Image { .. } => (width * 0.66).min(viewport_height.max(80.)),
-                    BlockKind::Table(table) => ((table.headers.len() + table.rows.len()).max(1) as f32 * line_height + 16.).min(viewport_height.max(80.)),
+                    BlockKind::Image { .. } => (width * 0.66).min(page_height),
+                    BlockKind::Table(table) => ((table.headers.len() + table.rows.len()).max(1) as f32 * line_height + 16.).min(page_height),
                     BlockKind::Divider => 24.,
                     _ => line_height,
                 };
                 return MeasuredBlock { rows: vec![], prefix: 0, layout: BlockLayout { lines: 0, line_height, gap_before, gap_after, atomic: true, height: Some(height) } };
             }
+            let measure_w = match &block.kind {
+                BlockKind::Blockquote => (width - 17.).max(120.),
+                BlockKind::CodeBlock { .. } => (width - 28.).max(120.),
+                _ => width,
+            };
             let display = display_block(block, ix, typography, &[], None, None);
-            let rows = measure_text(&display, width, window);
+            let rows = measure_text(&display, measure_w, window);
             MeasuredBlock { prefix: display.prefix, rows: rows.clone(), layout: BlockLayout { lines: rows.len(), line_height, gap_before, gap_after, atomic: false, height: None } }
         }).collect();
-        self.pages = compute_pages(&self.measured.iter().map(|m| m.layout).collect::<Vec<_>>(), viewport_height, columns);
+        self.pages = compute_pages(&self.measured.iter().map(|m| m.layout).collect::<Vec<_>>(), page_height, columns);
         self.key = Some(key);
         self.go_to(&anchor);
     }
@@ -99,9 +106,5 @@ impl PagedViewport {
         if self.page < step { return false }
         self.page -= step;
         true
-    }
-
-    pub fn go_to_group(&mut self, group: usize) {
-        self.page = group.min(self.page_group_count().saturating_sub(1)) * self.columns.max(1);
     }
 }

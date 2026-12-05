@@ -15,26 +15,25 @@ mod toc;
 mod vfs_bridge;
 mod viewport;
 
-pub use layout::{CompactSlots, ReaderChromeMode, SafeAreaInsets, TouchSelectionHook, chrome_mode};
-pub use paged::{BlockLayout, PageSlice, compute_pages, page_containing};
+pub use layout::{CompactSlots, ReaderChromeMode, SafeAreaInsets};
+#[cfg(mobile)]
+pub use layout::TouchSelectionHook;
 pub use paged_view::PagedViewport;
-pub use popover::{LogicalRect, LogicalSize, compute_popover_rect};
 pub use popover_view::AnnotationPopoverState;
-pub use progress::{ProgressTick, book_tick_position, chapter_tick_position, progress_ticks};
 pub use scroll::ScrollViewport;
-pub use selection::{TextPosition, anchor_for_selection};
 pub use selection_ui::SelectionController;
 pub use vfs_bridge::VfsBookFs;
-pub use viewport::{anchor_bounds, highlight_fill, highlight_ink};
+pub use viewport::highlight_ink;
 
 use crate::design::{Button, ButtonSize, Segment, Segmented, color};
 use crate::editor_theme::Theme;
 use crate::input::{TextField, TextFieldEvent};
 use gpui::{prelude::FluentBuilder, *};
-use quiet_reader::{Annotation, BlockKind, BookChapter, HighlightColor, InlineLink, NoteSyncConfig, ReaderCommand, ReaderEngine, ReaderEvent, ReaderSnapshot, TableBlock, TextAnchor, TypographyConfig, ViewMode};
-use std::cell::RefCell;
+use quiet_reader::{Annotation, BlockKind, BookChapter, HighlightColor, InlineLink, NoteSyncConfig, ReaderCommand, ReaderEngine, ReaderEvent, TableBlock, TextAnchor, TypographyConfig, ViewMode};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,6 +64,7 @@ pub struct ReaderView {
     hits: viewport::HitMap,
     images: RefCell<HashMap<String, Arc<Image>>>,
     compact: CompactSlots,
+    body_size: Rc<Cell<Option<(f32, f32)>>>,
 }
 
 impl EventEmitter<ReaderHostEvent> for ReaderView {}
@@ -94,6 +94,7 @@ impl ReaderView {
             hits: Default::default(),
             images: Default::default(),
             compact: Default::default(),
+            body_size: Default::default(),
         };
         reader.dispatch(ReaderCommand::SetTypography(viewport::typography_from_quiet()), cx);
         cx.spawn(async move |reader, cx| {
@@ -102,7 +103,6 @@ impl ReaderView {
         reader
     }
 
-    pub fn snapshot(&self) -> &ReaderSnapshot { self.engine.snapshot() }
     pub fn title(&self) -> &str { self.engine.snapshot().meta.as_ref().map(|m| m.title.as_str()).unwrap_or("") }
     pub fn book_id(&self) -> Option<&quiet_reader::BookId> { self.engine.snapshot().book_id.as_ref() }
     pub fn current_note_rel_path(&self) -> Option<PathBuf> { self.engine.current_note_rel_path() }
@@ -160,10 +160,12 @@ impl ReaderView {
         target
     }
 
+    #[cfg(mobile)]
     pub fn set_touch_selection_hook(&mut self, hook: Option<TouchSelectionHook>) { self.compact.touch_selection = hook; }
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
+        self.selection.clear();
         self.hits.borrow_mut().clear();
         self.dispatch(ReaderCommand::SetViewMode(mode), cx);
         self.pending_anchor = Some(anchor.clone());
@@ -173,6 +175,7 @@ impl ReaderView {
 
     pub fn set_typography(&mut self, typography: TypographyConfig, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
+        self.selection.clear();
         self.dispatch(ReaderCommand::SetTypography(typography), cx);
         self.paged.invalidate();
         self.pending_anchor = Some(anchor.clone());
@@ -259,6 +262,7 @@ impl ReaderView {
 
     fn next_page(&mut self, cx: &mut Context<Self>) {
         let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        self.selection.clear();
         match self.engine.snapshot().view_mode {
             ViewMode::Paged => if !self.paged.next() { self.next_chapter(cx); },
             ViewMode::Scroll => {
@@ -272,6 +276,7 @@ impl ReaderView {
 
     fn previous_page(&mut self, cx: &mut Context<Self>) {
         let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        self.selection.clear();
         match self.engine.snapshot().view_mode {
             ViewMode::Paged => if !self.paged.previous() { self.previous_chapter(cx); },
             ViewMode::Scroll => {
@@ -320,7 +325,6 @@ impl ReaderView {
     }
 
     fn scroll_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.prune_scroll_hits();
         let Some(chapter) = self.current_chapter() else { return div().into_any_element() };
         let width = self.engine.snapshot().typography.content_width;
         if ix == chapter.blocks.len() {
@@ -329,7 +333,7 @@ impl ReaderView {
                     .on_click(cx.listener(|reader, _, _, cx| reader.next_chapter(cx))))
                 .into_any_element();
         }
-        self.block_element(&chapter, ix, None, window, cx).w_full().max_w(px(width)).mx_auto().px(px(28.)).into_any_element()
+        div().w_full().max_w(px(width)).mx_auto().px(px(28.)).child(self.block_element(&chapter, ix, None, window, cx)).into_any_element()
     }
 
     fn page_element(&self, chapter: &BookChapter, page: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -343,7 +347,7 @@ impl ReaderView {
         column.into_any_element()
     }
 
-    fn block_element(&self, chapter: &Arc<BookChapter>, ix: usize, page: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn block_element(&self, chapter: &BookChapter, ix: usize, page: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(block) = chapter.blocks.get(ix) else { return div() };
         let snapshot = self.engine.snapshot();
         let annotations: Vec<Annotation> = snapshot.annotations.iter().filter(|a| a.anchor.spine_href == chapter.href).cloned().collect();
@@ -368,7 +372,7 @@ impl ReaderView {
                 if !ids.is_empty() {
                     let color = annotations.iter().find(|a| ids.first() == Some(&a.id)).map_or(HighlightColor::Yellow, |a| a.color);
                     let weak = cx.weak_entity();
-                    out = out.child(div().absolute().right_0().top_0().child(highlights::note_badge(ids.clone(), color, move |window, cx| {
+                    out = out.child(div().absolute().right(px(-24.)).top(px(typography.paragraph_spacing / 2. + 2.)).child(highlights::note_badge(ids.clone(), color, move |window, cx| {
                         let ids = ids.clone();
                         let _ = weak.update(cx, |reader, cx| reader.open_annotation_ids(ids, false, Some(window), cx));
                     })));
@@ -503,7 +507,7 @@ impl ReaderView {
             let handle = field.focus_handle(cx);
             cx.on_focus_out(&handle, window, |reader, _, _, cx| reader.flush_note(cx))
         });
-        if focus && let (Some(field), Some(window)) = (&self.note_input, window.as_deref_mut()) {
+        if focus && let (Some(field), Some(window)) = (&self.note_input, window) {
             let handle = field.focus_handle(cx);
             window.focus(&handle, cx);
         }
@@ -523,8 +527,10 @@ impl ReaderView {
             field
         });
         self.note_dirty = false;
-        self.note_subscription = Some(cx.subscribe(&field, |reader, field, event: &TextFieldEvent, cx| {
-            if matches!(event, TextFieldEvent::Changed) { reader.note_changed(field, cx); }
+        self.note_subscription = Some(cx.subscribe(&field, |reader, field, event: &TextFieldEvent, cx| match event {
+            TextFieldEvent::Changed => reader.note_changed(field, cx),
+            TextFieldEvent::Cancel => reader.close_popover(cx),
+            _ => {}
         }));
         self.note_input = Some(field);
     }
@@ -703,18 +709,21 @@ impl Render for ReaderView {
         if let Some(chapter) = self.current_chapter() {
             self.scroll.sync_chapter(&chapter);
             if self.engine.snapshot().view_mode == ViewMode::Paged {
-                let height = (window.viewport_size().height - px(88.)).into();
-                let width = (window.viewport_size().width - px(if self.toc.open && mode == ReaderChromeMode::Desktop { 280. } else { 0. })).into();
+                let fallback_w: f32 = (window.viewport_size().width - px(safe.horizontal()) - px(if self.toc.open && mode == ReaderChromeMode::Desktop { 280. } else { 0. })).into();
+                let fallback_h: f32 = (window.viewport_size().height - px(88.)).into();
+                let (width, height) = self.body_size.get().unwrap_or((fallback_w, fallback_h));
                 let typography = self.engine.snapshot().typography.clone();
                 self.paged.reflow(&chapter, &typography, width, height, window);
             }
             if let Some(anchor) = self.pending_anchor.take() { self.restore_anchor(anchor); }
         }
-        if let Some(popover) = &mut self.popover {
-            if let Some(bounds) = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &popover.ids, &self.hits) { popover.anchor = bounds; }
+        if let Some(popover) = &mut self.popover
+            && let Some(bounds) = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &popover.ids, &self.hits)
+        {
+            popover.anchor = bounds;
         }
-        if self.engine.snapshot().view_mode == ViewMode::Paged { self.hits.borrow_mut().clear(); }
-        let body = match self.engine.snapshot().view_mode {
+        if self.engine.snapshot().view_mode == ViewMode::Paged { self.hits.borrow_mut().clear(); } else { self.prune_scroll_hits(); }
+        let body_inner = match self.engine.snapshot().view_mode {
             ViewMode::Scroll => list(self.scroll.list.clone(), cx.processor(Self::scroll_item)).size_full().into_any_element(),
             ViewMode::Paged => {
                 let pages: Vec<usize> = self.paged.group().collect();
@@ -726,6 +735,25 @@ impl Render for ReaderView {
                     })).into_any_element()
             }
         };
+        let size_cell = self.body_size.clone();
+        let weak_size = cx.weak_entity();
+        let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        let weak_anchor = cx.weak_entity();
+        let hits_probe = self.hits.clone();
+        let popover_unanchored = self.popover.as_ref().is_some_and(|p| p.anchor.size.width == px(0.) && p.anchor.size.height == px(0.));
+        let size_probe = canvas(move |bounds, _, cx| {
+            let next = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let changed = size_cell.get().is_none_or(|(w, h)| (w - next.0).abs() > 1. || (h - next.1).abs() > 1.);
+            if changed {
+                size_cell.set(Some(next));
+                if is_paged { let _ = weak_size.update(cx, |_, cx| cx.notify()); }
+            }
+        }, move |_, _, _, cx| {
+            if popover_unanchored && !hits_probe.borrow().is_empty() {
+                let _ = weak_anchor.update(cx, |_, cx| cx.notify());
+            }
+        }).absolute().inset_0();
+        let body = div().relative().flex_1().min_h_0().w_full().overflow_hidden().child(size_probe).child(body_inner);
         let mut content = div().relative().flex_1().min_h_0().flex().flex_col().bg(Theme::bg_body()).text_color(Theme::text())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))

@@ -1,7 +1,7 @@
 use crate::design::{Button, Swatch, Toolbar};
 use crate::reader::selection::{TextPosition, anchor_for_selection};
-use crate::reader::{ReaderView, highlight_fill};
-use gpui::{prelude::FluentBuilder, *};
+use crate::reader::{ReaderView, highlight_ink};
+use gpui::*;
 use quiet_reader::{BookChapter, HighlightColor, TextAnchor};
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ pub fn selection_bar(anchor: TextAnchor, bounds: Bounds<Pixels>, window: &Window
     let mut bar = Toolbar::new("reader-selection-bar");
     for color in HighlightColor::ALL {
         let anchor = anchor.clone();
-        bar = bar.child(Swatch::new(format!("reader-selection-color-{}", color.as_str()), highlight_fill(color)).sized(20.)
+        bar = bar.child(Swatch::new(format!("reader-selection-color-{}", color.as_str()), highlight_ink(color)).sized(20.)
             .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(anchor.clone(), color, String::new(), false, window, cx))));
     }
     let note_anchor = anchor.clone();

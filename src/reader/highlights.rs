@@ -43,10 +43,11 @@ pub fn bounds_for_annotations(annotations: &[Annotation], ids: &[String], hits: 
     ids.iter().find_map(|id| annotation_anchor(annotations, id).and_then(|a| anchor_bounds(hits, &a)))
 }
 
-pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Button {
+pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let count = ids.len();
-    Button::ghost(format!("reader-note-{}", ids.join("-"))).sized(ButtonSize::Xs)
-        .child(div().size(px(8.)).rounded_full().bg(highlight_ink(color)))
-        .label(if count > 1 { count.to_string() } else { crate::settings::tr("批注", "Note").into() })
-        .on_click(move |_, window, cx| on_click(window, cx))
+    let tip = crate::settings::tr("查看批注", "View annotation");
+    let mut btn = Button::ghost(format!("reader-note-{}", ids.join("-"))).sized(ButtonSize::Xs)
+        .child(div().size(px(8.)).rounded_full().bg(highlight_ink(color)));
+    if count > 1 { btn = btn.label(count.to_string()); }
+    crate::ui::TipExt::tip(btn.on_click(move |_, window, cx| on_click(window, cx)), tip, None).into_any_element()
 }
