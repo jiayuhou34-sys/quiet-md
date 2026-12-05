@@ -10,6 +10,14 @@ if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
 fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
+# Google sign-in's desktop client secret is built in (crates/core/src/remote/cloud/signin.rs); a release without it
+# can't sign in (0.2.2). Taken from the maintainer's keychain when not given; CI's ad-hoc packages may go without.
+if [ -z "${QUIET_GOOGLE_DESKTOP_SECRET:-}" ]; then
+  QUIET_GOOGLE_DESKTOP_SECRET=$(security find-generic-password -s quiet-google-desktop-secret -w 2>/dev/null || true)
+fi
+if [ -n "$QUIET_GOOGLE_DESKTOP_SECRET" ]; then export QUIET_GOOGLE_DESKTOP_SECRET
+elif [ "$SIGNING_IDENTITY" != - ]; then echo "QUIET_GOOGLE_DESKTOP_SECRET is not set and not in the keychain (quiet-google-desktop-secret)" >&2; exit 1
+fi
 target=${MACOS_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}
 case "$target" in
   aarch64-apple-darwin) arch=arm64 ;;
@@ -27,6 +35,9 @@ fi
 # The `quiet` command line tool (crates/cli), shipped inside the app.
 cli="$(dirname "$binary")/quiet"
 lipo "$binary" -verify_arch "$arch"
+if [ -n "${QUIET_GOOGLE_DESKTOP_SECRET:-}" ]; then
+  for b in "$binary" "$cli"; do grep -qF -- "$QUIET_GOOGLE_DESKTOP_SECRET" "$b" || { echo "$b was built without the Google sign-in secret (stale build cache?)" >&2; exit 1; }; done
+fi
 lipo "$cli" -verify_arch "$arch"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")

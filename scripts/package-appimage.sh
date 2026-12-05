@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Build on Linux x86_64.' >&2; exit 1; }
 cargo build --profile dist --locked
+# Google sign-in's desktop secret (signin.rs), when given (CI's secret for releases): make sure it is built in.
+if [ -n "${QUIET_GOOGLE_DESKTOP_SECRET:-}" ]; then
+  for b in quiet_md quiet; do grep -qF -- "$QUIET_GOOGLE_DESKTOP_SECRET" "${CARGO_TARGET_DIR:-target}/dist/$b" || { echo "$b was built without the Google sign-in secret" >&2; exit 1; }; done
+fi
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 out="$PWD/dist/linux"
 mkdir -p "$out"

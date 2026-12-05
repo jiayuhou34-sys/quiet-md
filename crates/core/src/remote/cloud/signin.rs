@@ -37,7 +37,8 @@ fn env(k: &str) -> Option<String> { std::env::var(k).ok().map(|s| s.trim().to_st
 pub fn desktop_client() -> Result<(String, String)> {
     let id = env("QUIET_GOOGLE_DESKTOP_CLIENT_ID").unwrap_or_else(|| GOOGLE_DESKTOP_CLIENT_ID.into());
     let secret = env("QUIET_GOOGLE_DESKTOP_SECRET").or_else(|| option_env!("QUIET_GOOGLE_DESKTOP_SECRET").map(str::to_string)).unwrap_or_default();
-    if id.is_empty() { return Err(Error::Other("Google sign-in isn't set up in this build yet".into())) }
+    // Google answers `invalid_request` to a desktop client's trade without its secret (0.2.2 shipped so): say so before the browser opens.
+    if id.is_empty() || secret.is_empty() { return Err(Error::Other("Google sign-in isn't set up in this build yet".into())) }
     Ok((id, secret))
 }
 

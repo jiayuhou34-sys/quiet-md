@@ -30,8 +30,17 @@ try {
     # The dist profile (Cargo.toml), minus `strip`: MSVC keeps symbols out of
     # the exe anyway, and stripping would drop the .pdb kept below.
     $env:CARGO_PROFILE_DIST_STRIP = 'none'
+    # Google sign-in's desktop client secret is built in (crates/core/src/remote/cloud/signin.rs); 0.2.2 shipped without it
+    # and couldn't sign in. Required outside CI; checked in both exes.
+    $google = $env:QUIET_GOOGLE_DESKTOP_SECRET
+    if (!$google -and !$env:CI) { throw 'Set QUIET_GOOGLE_DESKTOP_SECRET (Google sign-in) before packaging a release' }
     & cargo build --profile dist --locked
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+    if ($google) {
+        foreach ($exe in 'quiet_md.exe', 'quiet.exe') {
+            if (!(Select-String -Path "target/dist/$exe" -SimpleMatch -Quiet -Pattern $google)) { throw "$exe was built without the Google sign-in secret (stale build cache?)" }
+        }
+    }
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item target/dist/quiet_md.exe, target/dist/quiet.exe $stage -Force
