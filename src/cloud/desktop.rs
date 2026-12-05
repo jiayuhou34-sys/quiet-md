@@ -151,7 +151,7 @@ fn adopt_downloads(cx: &mut App) {
 fn join_all(cx: &mut App) {
     if !matches!(cx.global::<Cloud>().status.account, AccountState::SignedIn { .. }) { return }
     let libs: Vec<(String, String)> = cx.global::<Cloud>().status.elsewhere.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
-    for (id, name) in libs { download(&id, super::default_place(&name), cx) }
+    for (id, name) in libs { download(&id, super::default_place(&name, cx), cx) }
 }
 
 /// The status from the runtime, the config and the sidebar's folders.

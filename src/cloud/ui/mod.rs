@@ -236,7 +236,7 @@ impl Workspace {
             Act::Toggle(key, on) => if on && !matches!(Cloud::status(cx).account, AccountState::SignedIn { .. }) { self.open_settings(crate::settings::Page::Sync, cx) } else { Cloud::set_folder(&key, on, cx) },
             Act::SyncHere(lib, name) => {
                 // the web client opens it in this browser: nowhere to put it
-                let into = if crate::cloud::web_client() { PathBuf::new() } else { crate::devtools::take_pick().and_then(|p| p.into_iter().next()).unwrap_or_else(|| super::default_place(&name)) };
+                let into = if crate::cloud::web_client() { PathBuf::new() } else { crate::devtools::take_pick().and_then(|p| p.into_iter().next()).unwrap_or_else(|| super::default_place(&name, cx)) };
                 Cloud::download(&lib, into, cx);
             }
             Act::Download(lib, name) => {

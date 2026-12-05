@@ -53,6 +53,10 @@ pub struct QuietCloud {
 /// Services (by address) that answered `no route` to `/commit` or `/changes`: not asked again in this process.
 static LEGACY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// Downloads at once in a batch of files ([`QuietCloud::blobs`]).
+#[cfg(not(target_family = "wasm"))]
+const PARALLEL: usize = 4;
+
 /// What a one-request push came to when it didn't move the head.
 enum Pushed { Moved, Unsupported, Missing }
 
@@ -290,7 +294,26 @@ impl QuietCloud {
             for s in shas { if let Some(b) = inline.get(s) { got.insert(s.clone(), b.clone()); } }
         }
         let rest: Vec<Sha> = shas.iter().filter(|s| !got.contains_key(*s)).cloned().collect();
-        for part in rest.chunks(api::MAX_SHAS_PER_REQUEST) {
+        // Several requests side by side (a request's answer carries at most `MAX_BATCH_BYTES`,
+        // and one at a time a phone fetched 450 MB of pictures at about 2 MB/s).
+        #[cfg(not(target_family = "wasm"))]
+        if rest.len() > 1 {
+            let n = rest.len().div_ceil(PARALLEL.min(rest.len()));
+            let parts: Vec<Result<HashMap<Sha, Vec<u8>>>> = std::thread::scope(|s| {
+                let running: Vec<_> = rest.chunks(n).map(|part| s.spawn(move || self.batch_blobs(part))).collect();
+                running.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(Error::Other("a download thread stopped".into())))).collect()
+            });
+            for p in parts { got.extend(p?) }
+            return Ok(got)
+        }
+        got.extend(self.batch_blobs(&rest)?);
+        Ok(got)
+    }
+
+    /// `shas` by `/v1/objects/batch`, one request after another; what didn't come is fetched one by one.
+    fn batch_blobs(&self, shas: &[Sha]) -> Result<HashMap<Sha, Vec<u8>>> {
+        let mut got = HashMap::new();
+        for part in shas.chunks(api::MAX_SHAS_PER_REQUEST) {
             let mut want: Vec<Sha> = part.to_vec();
             while !want.is_empty() {
                 let r = self.send("POST", "/v1/objects/batch", Some(serde_json::to_vec(&Shas { shas: want.clone() }).unwrap()), None)?;

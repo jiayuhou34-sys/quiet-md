@@ -24,8 +24,9 @@ pub const TOO_LARGE: u64 = 100 * 1024 * 1024;
 pub const LARGE: u64 = 50 * 1024 * 1024;
 /// A first download's batches: files up to `BATCH_SMALL` come together, up to
 /// `BATCH_BYTES` and `BATCH_COUNT` a request (and that much in memory); larger ones alone, in pieces.
-const BATCH_SMALL: u64 = 4 << 20;
-const BATCH_BYTES: u64 = 16 << 20;
+const BATCH_SMALL: u64 = 8 << 20;
+// Four of the service's batch answers (`api::MAX_BATCH_BYTES`): the cloud fetches them side by side.
+const BATCH_BYTES: u64 = 64 << 20;
 const BATCH_COUNT: usize = 200;
 
 // ------------------------------------------------------------ what is synced
@@ -633,8 +634,10 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
         acts.push((p.clone(), act));
     }
     // The library's own records first (the marker, metadata): a first download stopped early has
-    // them, so a folder shown while the rest comes is the library's from the start.
-    acts.sort_by_key(|(p, _)| !p.starts_with(".quiet/"));
+    // them, so a folder shown while the rest comes is the library's from the start. Then the
+    // pages and tables, the pictures and attachments last: a phone with 450 MB of pictures to
+    // come has every page to read in the first seconds, not once the pictures are all there.
+    acts.sort_by_key(|(p, _)| (!p.starts_with(".quiet/"), p.starts_with(".assets/")));
 
     // A first download takes small files in batches, each written as soon as its batch is
     // here, and large ones a piece at a time: the folder is never in memory at once (a phone
@@ -645,11 +648,14 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
     let mut batches: HashMap<usize, (Vec<Sha>, Vec<String>)> = HashMap::new();
     {
         let (mut start, mut cur, mut paths, mut size, mut queued) = (0, Vec::<Sha>::new(), Vec::<String>::new(), 0u64, HashSet::new());
+        // The pages in batches of their own: on disk before the first pictures come.
+        let picture = |p: &str| p.starts_with(".assets/");
         for (i, (p, act)) in acts.iter().enumerate() {
             let Act::Take(Some(sha)) = act else { continue };
             let Some(&n) = sizes.get(sha) else { continue };
             if n > BATCH_SMALL || !queued.insert(sha.clone()) { continue }
-            if !cur.is_empty() && (cur.len() == BATCH_COUNT || size + n > BATCH_BYTES) { batches.insert(start, (std::mem::take(&mut cur), std::mem::take(&mut paths))); size = 0 }
+            let turn = paths.last().is_some_and(|q: &String| picture(q) != picture(p));
+            if !cur.is_empty() && (turn || cur.len() == BATCH_COUNT || size + n > BATCH_BYTES) { batches.insert(start, (std::mem::take(&mut cur), std::mem::take(&mut paths))); size = 0 }
             if cur.is_empty() { start = i }
             cur.push(sha.clone());
             paths.push(p.clone());

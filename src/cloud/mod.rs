@@ -252,10 +252,24 @@ fn fake_status(state: &str) -> CloudStatus {
 }
 
 /// Where a cloud folder named `name` goes by default: 文稿/<name>, or `<name> (2)`… when that is taken.
-pub(crate) fn default_place(name: &str) -> PathBuf {
+/// A folder of that name holding only the guides a first launch put there, untouched and synced
+/// with nothing, is not taken: they make way for the cloud folder (a phone an older build gave a
+/// 「Quiet Notes」 of guides showed the account's 「Quiet Notes」 as 「Quiet Notes (2)」).
+pub(crate) fn default_place(name: &str, cx: &App) -> PathBuf {
     let docs = dirs::document_dir().or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents"))).unwrap_or_default();
     let clean: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
     let clean = if clean.trim().is_empty() { "Quiet".to_string() } else { clean.trim().to_string() };
+    let first = docs.join(&clean);
+    let synced = |p: &std::path::Path| {
+        let store = cx.global::<crate::shared_store::SharedStore>();
+        Cloud::status(cx).folders.iter().any(|f| f.library.is_some() && store.top_keys_dirs().iter().any(|(k, d)| *k == f.key && d == p))
+    };
+    if first.is_dir() && !synced(&first) && crate::guides::untouched(&first) {
+        match crate::guides::clear(&first) {
+            Ok(()) => return first,
+            Err(e) => crate::logging::write(&format!("cloud: {}: {e}", first.display())),
+        }
+    }
     (1..).map(|n| docs.join(if n == 1 { clean.clone() } else { format!("{clean} ({n})") }))
         .find(|p| !p.exists() || std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_none())).unwrap()
 }

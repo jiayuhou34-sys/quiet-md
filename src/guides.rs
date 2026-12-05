@@ -18,6 +18,40 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
     Ok(internal || fs::read_dir(root)?.any(|e| e.map_or(true, |e| { let n = e.file_name().to_string_lossy().into_owned(); !n.starts_with('.') || n == crate::store::ASSETS })))
 }
 
+/// Whether `root` holds nothing but the guides a first launch put there, never touched since:
+/// they have their images folder (`.assets/guides/`), and every file outside `.quiet/` was
+/// written within minutes of the others (a seeding writes them all at once; a note added or
+/// a guide edited later is newer). Any version's guides, an older build's too.
+pub(crate) fn untouched(root: &Path) -> bool {
+    fn walk(dir: &Path, top: bool, times: &mut Vec<std::time::SystemTime>) -> std::io::Result<()> {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if top && name == crate::store::INTERNAL || matches!(name.as_str(), ".DS_Store" | "Thumbs.db" | "desktop.ini") { continue }
+            if path.fs_is_dir() { walk(&path, false, times)? } else { times.push(e.metadata()?.modified()?) }
+        }
+        Ok(())
+    }
+    if !root.join(fdl_core::guides::ASSETS).fs_is_dir() { return false }
+    let mut times = vec![];
+    if walk(root, true, &mut times).is_err() || times.is_empty() { return false }
+    let (first, last) = (times.iter().min().unwrap(), times.iter().max().unwrap());
+    last.duration_since(*first).is_ok_and(|d| d.as_secs() <= 600)
+}
+
+/// Empties `root` of the guides `untouched` found there, for a cloud folder of its name to come
+/// into it: everything but `.quiet/`'s own records, which the cloud folder's then replace.
+pub(crate) fn clear(root: &Path) -> std::io::Result<()> {
+    for e in fs::read_dir(root)? {
+        let e = e?;
+        if e.file_name() == *crate::store::INTERNAL { continue }
+        if e.path().fs_is_dir() { fs::remove_dir_all(e.path())? } else { fs::remove_file(e.path())? }
+    }
+    let quiet = root.join(crate::store::INTERNAL);
+    for d in ["meta", "trash"] { if quiet.join(d).fs_is_dir() { fs::remove_dir_all(quiet.join(d))? } }
+    Ok(())
+}
+
 /// The device folder build.py writes the guides' metadata under (its
 /// `DEVICE`); seeding makes it this computer's.
 const BUNDLED_DEVICE: &str = "guides";
