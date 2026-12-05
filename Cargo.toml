@@ -20,14 +20,15 @@ embed-xiaolai = []
 
 # `fdl_core` is the GPUI-free document engine; plain `cargo test` covers both.
 [workspace]
-members = ["crates/core", "crates/cli", "crates/web-sync", "vendor/xim-ctext"]
+members = ["crates/core", "crates/cli", "crates/reader", "crates/web-sync", "vendor/xim-ctext"]
 # vendor/zed holds path dependencies with self-contained manifests, not members.
 # vendor/xim-ctext is a member so its tests run (vendor/xim-ctext/README.md).
 exclude = ["vendor", "tools/vendor-sync"]
-default-members = [".", "crates/core", "crates/cli"]
+default-members = [".", "crates/core", "crates/cli", "crates/reader"]
 
 [dependencies]
 fdl_core = { path = "crates/core" }
+quiet_reader = { path = "crates/reader" }
 anyhow = "1.0.104"
 async-lock = "3.4"
 dirs = "7.0.0"
