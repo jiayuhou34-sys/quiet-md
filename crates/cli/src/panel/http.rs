@@ -49,9 +49,11 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Whether a page at `origin` may call: Codex's sandbox (`https://*.oaiusercontent.com`), this server, `QUIET_PANEL_ORIGINS`.
+/// Whether a page at `origin` may call: an MCP Apps host's sandbox (Codex's `https://*.oaiusercontent.com`,
+/// Claude's `https://*.claudemcpcontent.com`), this server, `QUIET_PANEL_ORIGINS`.
 pub fn allowed(origin: &str, own: &str) -> bool {
-    let sandbox = origin.strip_prefix("https://").is_some_and(|h| h.ends_with(".oaiusercontent.com") && !h.contains(['/', '@', ':']) && h.len() > ".oaiusercontent.com".len());
+    let sandbox = origin.strip_prefix("https://").is_some_and(|h| !h.contains(['/', '@', ':'])
+        && [".oaiusercontent.com", ".claudemcpcontent.com"].iter().any(|d| h.ends_with(d) && h.len() > d.len()));
     sandbox || origin == own || std::env::var("QUIET_PANEL_ORIGINS").is_ok_and(|l| l.split(',').any(|o| { let o = o.trim(); !o.is_empty() && o == origin }))
 }
 
