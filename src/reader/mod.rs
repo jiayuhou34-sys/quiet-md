@@ -1,3 +1,4 @@
+mod content;
 mod highlights;
 mod layout;
 mod paged;
@@ -59,6 +60,7 @@ pub struct ReaderView {
     note_revision: u64,
     current_anchor: Option<TextAnchor>,
     pending_anchor: Option<TextAnchor>,
+    pending_annotation: Option<String>,
     hits: viewport::HitMap,
     images: RefCell<HashMap<String, Arc<Image>>>,
     compact: CompactSlots,
@@ -87,6 +89,7 @@ impl ReaderView {
             note_revision: 0,
             current_anchor: None,
             pending_anchor: None,
+            pending_annotation: None,
             hits: Default::default(),
             images: Default::default(),
             compact: Default::default(),
@@ -103,6 +106,14 @@ impl ReaderView {
 
     pub fn open_at_annotation(&mut self, ann_id: impl Into<String>, cx: &mut Context<Self>) {
         let id = ann_id.into();
+        if self.engine.book().is_none() {
+            self.pending_annotation = Some(id);
+            return;
+        }
+        self.open_annotation_now(id, cx);
+    }
+
+    fn open_annotation_now(&mut self, id: String, cx: &mut Context<Self>) {
         self.dispatch(ReaderCommand::GoToAnnotation(id.clone()), cx);
         if self.annotation(&id).is_some() { self.open_annotation_ids(vec![id], false, None, cx); }
     }
@@ -117,6 +128,7 @@ impl ReaderView {
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
+        self.hits.borrow_mut().clear();
         self.dispatch(ReaderCommand::SetViewMode(mode), cx);
         self.pending_anchor = Some(anchor.clone());
         self.restore_anchor(anchor);
@@ -160,8 +172,9 @@ impl ReaderView {
                     self.pending_anchor = Some(anchor.clone());
                     self.restore_anchor(anchor);
                 }
+                if let Some(id) = self.pending_annotation.take() { self.open_annotation_now(id, cx); }
             }
-            ReaderEvent::PositionChanged { progress } => self.current_anchor = Some(progress.anchor),
+            ReaderEvent::PositionChanged { progress } => self.restore_anchor(progress.anchor),
             ReaderEvent::AnnotationsChanged { .. } => self.refresh_note_editor(cx),
             ReaderEvent::NoteSynced { .. } => {}
             ReaderEvent::OpenNoteAt { note_path, ann_id } => cx.emit(ReaderHostEvent::OpenNote { note_path, ann_id: Some(ann_id) }),
@@ -209,23 +222,27 @@ impl ReaderView {
     }
 
     fn next_page(&mut self, cx: &mut Context<Self>) {
+        let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         match self.engine.snapshot().view_mode {
             ViewMode::Paged => if !self.paged.next() { self.next_chapter(cx); },
             ViewMode::Scroll => {
                 if self.scroll.at_end() { self.next_chapter(cx); } else { self.scroll.scroll_pages(1.); }
             }
         }
+        if paged { self.hits.borrow_mut().clear(); }
         self.current_anchor = Some(self.reading_anchor());
         cx.notify();
     }
 
     fn previous_page(&mut self, cx: &mut Context<Self>) {
+        let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         match self.engine.snapshot().view_mode {
             ViewMode::Paged => if !self.paged.previous() { self.previous_chapter(cx); },
             ViewMode::Scroll => {
                 if self.scroll.at_start() { self.previous_chapter(cx); } else { self.scroll.scroll_pages(-1.); }
             }
         }
+        if paged { self.hits.borrow_mut().clear(); }
         self.current_anchor = Some(self.reading_anchor());
         cx.notify();
     }
@@ -255,7 +272,19 @@ impl ReaderView {
         cx.stop_propagation();
     }
 
+    fn prune_scroll_hits(&self) {
+        let top = self.scroll.list.logical_scroll_top().item_ix;
+        let first = top.saturating_sub(100);
+        let last = top + 100;
+        self.hits.borrow_mut().retain(|ix, _| {
+            if (*ix >= first && *ix <= last) || self.scroll.list.item_is_above_viewport(*ix).is_none() && self.scroll.list.item_is_below_viewport(*ix).is_none() { return true }
+            !(self.scroll.list.item_is_above_viewport(*ix) == Some(true) && *ix < first
+                || self.scroll.list.item_is_below_viewport(*ix) == Some(true) && *ix > last)
+        });
+    }
+
     fn scroll_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.prune_scroll_hits();
         let Some(chapter) = self.current_chapter() else { return div().into_any_element() };
         let width = self.engine.snapshot().typography.content_width;
         if ix == chapter.blocks.len() {
@@ -415,7 +444,11 @@ impl ReaderView {
                 let target = self.engine.snapshot().spine.iter().find(|s| s.href == href || s.href.ends_with(&href)).map(|s| s.index);
                 if let Some(spine) = target { self.go_to_spine(spine, cx); }
             }
-            InlineLink::Footnote(id) => cx.emit(ReaderHostEvent::Toast(format!("{}: {id}", crate::settings::tr("脚注", "Footnote")))),
+            InlineLink::Footnote(id) => {
+                let text = self.current_chapter().and_then(|chapter| content::footnote_text(&chapter, &id));
+                let message = text.unwrap_or_else(|| format!("{}: {id}", crate::settings::tr("脚注", "Footnote")));
+                cx.emit(ReaderHostEvent::Toast(message));
+            }
             InlineLink::External(url) => cx.open_url(&url),
         }
     }
@@ -478,7 +511,6 @@ impl ReaderView {
         let note = field.read(cx).text.clone();
         if self.dispatch(ReaderCommand::UpdateAnnotation { id, note: Some(note), color: None }, cx) {
             self.note_dirty = false;
-            self.dispatch(ReaderCommand::SyncNotesNow, cx);
         }
     }
 
@@ -510,9 +542,7 @@ impl ReaderView {
 
     pub(crate) fn set_annotation_color(&mut self, id: &str, color: HighlightColor, cx: &mut Context<Self>) {
         self.flush_note(cx);
-        if self.dispatch(ReaderCommand::UpdateAnnotation { id: id.to_string(), note: None, color: Some(color) }, cx) {
-            self.dispatch(ReaderCommand::SyncNotesNow, cx);
-        }
+        self.dispatch(ReaderCommand::UpdateAnnotation { id: id.to_string(), note: None, color: Some(color) }, cx);
     }
 
     pub(crate) fn request_delete_annotation(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -524,7 +554,6 @@ impl ReaderView {
             return;
         }
         if self.dispatch(ReaderCommand::DeleteAnnotation { id: id.to_string() }, cx) {
-            self.dispatch(ReaderCommand::SyncNotesNow, cx);
             self.close_popover(cx);
             cx.emit(ReaderHostEvent::Toast(crate::settings::tr("批注已删除", "Annotation deleted").into()));
         }
@@ -532,7 +561,6 @@ impl ReaderView {
 
     pub(crate) fn create_highlight(&mut self, anchor: TextAnchor, color: HighlightColor, note: String, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.dispatch(ReaderCommand::CreateHighlight { anchor: anchor.clone(), color, note }, cx) { return }
-        self.dispatch(ReaderCommand::SyncNotesNow, cx);
         self.selection.clear();
         if edit {
             let mut ids = highlights::overlapping(&self.engine.snapshot().annotations, &anchor);
@@ -649,7 +677,7 @@ impl Render for ReaderView {
         if let Some(popover) = &mut self.popover {
             if let Some(bounds) = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &popover.ids, &self.hits) { popover.anchor = bounds; }
         }
-        self.hits.borrow_mut().clear();
+        if self.engine.snapshot().view_mode == ViewMode::Paged { self.hits.borrow_mut().clear(); }
         let body = match self.engine.snapshot().view_mode {
             ViewMode::Scroll => list(self.scroll.list.clone(), cx.processor(Self::scroll_item)).size_full().into_any_element(),
             ViewMode::Paged => {

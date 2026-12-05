@@ -3,7 +3,7 @@ use crate::reader::highlights::{ChapterMarks, chapter_counts};
 use crate::reader::{ReaderView, SafeAreaInsets};
 use gpui::{prelude::FluentBuilder, *};
 use quiet_reader::{ReaderChromeMode, TocItem};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct TocDrawer {
@@ -13,8 +13,9 @@ pub struct TocDrawer {
 }
 
 impl TocDrawer {
-    fn row(&mut self, item: &TocItem, depth: usize, counts: &BTreeMap<usize, ChapterMarks>, current: usize, mode: ReaderChromeMode, cx: &mut Context<ReaderView>) -> AnyElement {
-        let key = item.href.clone();
+    fn row(&mut self, item: &TocItem, path: &[usize], counts: &BTreeMap<usize, ChapterMarks>, current: usize, mode: ReaderChromeMode, cx: &mut Context<ReaderView>) -> AnyElement {
+        let depth = path.len().saturating_sub(1);
+        let key = crate::reader::content::toc_key(item, path);
         let collapsed = self.collapsed.contains(&key);
         let has_children = !item.children.is_empty();
         let count = item.spine_index.and_then(|i| counts.get(&i)).copied().unwrap_or_default();
@@ -45,7 +46,11 @@ impl TocDrawer {
         }
         let mut out = div().flex().flex_col().child(row);
         if has_children && !collapsed {
-            for child in &item.children { out = out.child(self.row(child, depth + 1, counts, current, mode, cx)); }
+            for (index, child) in item.children.iter().enumerate() {
+                let mut child_path = path.to_vec();
+                child_path.push(index);
+                out = out.child(self.row(child, &child_path, counts, current, mode, cx));
+            }
         }
         out.into_any_element()
     }
@@ -54,7 +59,7 @@ impl TocDrawer {
         let snapshot = reader.engine.snapshot();
         let counts = chapter_counts(&snapshot.annotations);
         let mut list = div().flex().flex_col().gap(px(1.)).p(px(8.));
-        for item in &snapshot.toc { list = list.child(self.row(item, 0, &counts, snapshot.current_spine, mode, cx)); }
+        for (index, item) in snapshot.toc.iter().enumerate() { list = list.child(self.row(item, &[index], &counts, snapshot.current_spine, mode, cx)); }
         let body = div().id("reader-toc-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(list).child(crate::design::scroll::bar("reader-toc", &self.scroll, 0.));
         let panel = div().flex().flex_col().bg(color::popover()).font_family(crate::theme::ui_family()).text_size(px(crate::design::G.text))
             .child(div().h(px(44.)).px(px(16.)).flex_none().flex().items_center().justify_between()

@@ -1,6 +1,6 @@
 use crate::design::{Button, Swatch, Toolbar};
 use crate::reader::selection::{TextPosition, anchor_for_selection};
-use crate::reader::{ReaderView, anchor_bounds, highlight_fill};
+use crate::reader::{ReaderView, highlight_fill};
 use gpui::{prelude::FluentBuilder, *};
 use quiet_reader::{BookChapter, HighlightColor, TextAnchor};
 
@@ -39,11 +39,13 @@ impl SelectionController {
 pub fn selection_bar(anchor: TextAnchor, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<ReaderView>) -> AnyElement {
     let mut bar = Toolbar::new("reader-selection-bar");
     for color in HighlightColor::ALL {
+        let anchor = anchor.clone();
         bar = bar.child(Swatch::new(format!("reader-selection-color-{}", color.as_str()), highlight_fill(color)).sized(20.)
             .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(anchor.clone(), color, String::new(), false, window, cx))));
     }
+    let note_anchor = anchor.clone();
     bar = bar.child(Button::ghost("reader-selection-note").sized(crate::design::ButtonSize::Sm).icon("pen-line").label(crate::settings::tr("写批注", "Annotate"))
-        .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(anchor.clone(), HighlightColor::Yellow, String::new(), true, window, cx))));
+        .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(note_anchor.clone(), HighlightColor::Yellow, String::new(), true, window, cx))));
     bar = bar.child(Button::ghost("reader-selection-copy").sized(crate::design::ButtonSize::Sm).icon("copy").label(crate::settings::tr("复制引用", "Copy Quote"))
         .on_click(cx.listener(move |reader, _, _, cx| reader.copy_anchor(&anchor, cx))));
     let width = 390.;

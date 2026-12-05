@@ -261,8 +261,9 @@ impl Element for ReaderText {
         let layout = self.text.layout().clone();
         self.scripts.iter().filter_map(|script| {
             let at = layout.position_for_index(script.range.start)?;
-            let runs = [TextRun { len: script.text.len(), font: script.font.clone(), color: script.color, ..Default::default() }];
-            let line = window.text_system().shape_line(script.text.clone().into(), size, &runs, None);
+            let text = crate::reader::content::script_line_text(&script.text);
+            let runs = [TextRun { len: text.len(), font: script.font.clone(), color: script.color, ..Default::default() }];
+            let line = window.text_system().shape_line(text.into(), size, &runs, None);
             let shift = if script.superscript { px(0.) } else { layout.line_height() * 0.28 };
             Some(ScriptPlacement { line, at: at + point(px(0.), shift), height: size * 1.25 })
         }).collect()
