@@ -3468,10 +3468,21 @@ impl Store {
     }
 
     /// A live Markdown editor writes its current body even after an external save.
-    pub fn save_editor(&mut self, id: &str, doc: &Document) -> Result<Meta> {
+    pub fn save_editor(&mut self, id: &str, doc: &Document) -> Result<Meta> { self.save_editor_since(id, doc, None) }
+
+    /// `save_editor` for edits made since `since` (the oldest unsaved one): the last editor wins only
+    /// over a change made while it was edited. One already on disk before (#497: written while a big
+    /// page was read, a window that missed the system's report) was never taken in: it is not
+    /// written over, as a DocxXML page's is not (保存失败: 重试, 另存副本, 重新载入).
+    pub fn save_editor_since(&mut self, id: &str, doc: &Document, since: Option<web_time::SystemTime>) -> Result<Meta> {
         let _lock = self.begin_write()?;
         if !self.is_markdown(id) { return self.save_now(id, doc) }
         let disk = self.read_doc_text(id)?;
+        if let Some(since) = since && self.loaded.borrow().get(id).is_some_and(|base| *base != disk)
+            && crate::vfs::metadata(self.path(id)).ok().and_then(|m| m.modified().ok()).is_none_or(|m| m < since) {
+            let local = self.index.get(id).is_some_and(Meta::local);
+            anyhow::bail!(if local { "文件已在别处被修改，未覆盖磁盘内容。请另存副本或重新打开文件" } else { "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" });
+        }
         self.write_doc_against(id, doc, Some(disk), true)
     }
 
@@ -3480,9 +3491,12 @@ impl Store {
     /// Renaming the file rewrites every link to it, and under a 正文 moves
     /// the whole folder: seconds for a big one. Until it has followed, the
     /// document is where it was, under its old name.
-    pub fn save_editor_naming_later(&mut self, id: &str, doc: &Document) -> Result<(Meta, bool)> {
+    pub fn save_editor_naming_later(&mut self, id: &str, doc: &Document) -> Result<(Meta, bool)> { self.save_editor_naming_later_since(id, doc, None) }
+
+    /// `save_editor_naming_later` for edits made since `since` (`save_editor_since`).
+    pub fn save_editor_naming_later_since(&mut self, id: &str, doc: &Document, since: Option<web_time::SystemTime>) -> Result<(Meta, bool)> {
         self.name_later.set(Some(false));
-        let r = self.save_editor(id, doc);
+        let r = self.save_editor_since(id, doc, since);
         let due = self.name_later.take().unwrap_or(false);
         r.map(|m| (m, due))
     }
@@ -5299,6 +5313,36 @@ mod tests {
         let refreshed = s.refresh_external(&id).unwrap().unwrap();
         assert_eq!(refreshed.blocks[0].text.text, "saved after the editor");
         assert!(s.refresh_external(&id).unwrap().is_none());
+    }
+
+    /// #497: a change on disk from before the editor's unsaved edits began was never taken in, and
+    /// is not written over; one made while it was edited is (the last editor wins).
+    #[test]
+    fn markdown_editor_keeps_a_change_it_never_took_in() {
+        let lib = Lib::new("markdown-missed-external");
+        let mut s = lib.open();
+        let file = lib.0.join("note.md");
+        crate::vfs::write(&file, "original\n").unwrap();
+        let id = s.open_local(&file).unwrap();
+        let mut editor = s.load_for_edit(&id, false).unwrap();
+        crate::vfs::write(&file, "original\nwritten outside\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let since = web_time::SystemTime::now();
+        editor.blocks.push(crate::model::Block::text("typed"));
+        assert!(s.save_editor_since(&id, &editor, Some(since)).is_err());
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), "original\nwritten outside\n");
+        // Taken in, the edit is saved on top of it.
+        let mut editor = s.refresh_external(&id).unwrap().unwrap();
+        editor.blocks.push(crate::model::Block::text("typed"));
+        s.save_editor_since(&id, &editor, Some(web_time::SystemTime::now())).unwrap();
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), "original\nwritten outside\ntyped\n");
+        // Written outside after the edits began: the editor's save wins, as before.
+        let mut editor = s.load_for_edit(&id, false).unwrap();
+        let since = web_time::SystemTime::now() - std::time::Duration::from_secs(5);
+        crate::vfs::write(&file, "from another app\n").unwrap();
+        editor.blocks = vec![crate::model::Block::text("from the editor")];
+        s.save_editor_since(&id, &editor, Some(since)).unwrap();
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), "from the editor\n");
     }
 
     /// Blank lines and spaces typed in a page come back as typed after a

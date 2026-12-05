@@ -668,8 +668,8 @@ impl Workspace {
         let p = crate::settings::prefs();
         let (quick_path_field, quick_name_field) = (quick_field("YYYY/MM", &p.quick_note_path, cx), quick_field("YYYYMMDD", &p.quick_note_name, cx));
         // #497: the disk is looked at when the system says something changed under what the window
-        // shows (`disk_watch`), or after a long fallback; not while the window can't be seen, and at
-        // once when it can again.
+        // shows (`disk_watch`), when another document opens, or after a fallback (long while the window
+        // can't be seen); at once when it can be seen again.
         let watch = crate::disk_watch::Watch::default();
         let shown = std::rc::Rc::new(std::cell::Cell::new(window.is_visible()));
         let subs = vec![
@@ -800,9 +800,10 @@ impl Workspace {
                 }) else { break };
                 watch.follow(targets);
                 // Reported changes leave a look every half minute for what the system can't report (a
-                // folder's parent renamed, `folders.json` moves); without them, every couple of seconds.
-                let fallback = (shown.get() || soon).then(|| Duration::from_secs(if watch.covers() && !soon { 30 } else { 2 }));
-                watch.wait(fallback, &bg).await;
+                // folder's parent renamed, `folders.json` moves); without them, every couple of seconds
+                // while the window is seen, every half minute while it isn't.
+                let fallback = Duration::from_secs(if soon || (shown.get() && !watch.covers()) { 2 } else { 30 });
+                watch.wait(Some(fallback), &bg).await;
                 let Ok(busy) = this.update(cx, |w, _| w.store.file_task_busy() || w.store.loading() || w.tree_writes_pending()) else { break };
                 soon = busy;
                 // A top-level folder gone from the disk leaves the sidebar (and nothing is written
@@ -1374,8 +1375,10 @@ impl Workspace {
             && self.document_peers(previous, window, cx).is_empty() { self.store.forget_loaded(previous); }
         self.editor = Some(editor);
         self.current = Some(id.to_string());
-        // A document from outside the top-level folders: the disk loop follows its folder too.
-        if let Some(path) = self.store.file_path(id) && !self.store.top_dirs().iter().any(|d| path.starts_with(d)) { crate::disk_watch::look_again(); }
+        // The disk loop looks at the new document's file now (a page read off the main thread may have
+        // been written meanwhile, its change reported while another was open), and follows its folder
+        // if it is outside the top-level folders.
+        crate::disk_watch::look_again();
         // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) { cx.defer(crate::settings::top_switched); }
         // Web images pasted earlier whose download landed after it closed (#220).
@@ -1945,7 +1948,9 @@ impl Workspace {
         self.follow_moved_links(cx);
         let doc = &ed.read(cx).core.doc;
         let (title, icon, body, reminders, links) = (doc.title.text.clone(), doc.icon.clone(), doc.plain_text(), doc.reminders(), doc.doc_links());
-        match self.store.with(Some(&id), |s| s.save_editor_naming_later(&id, doc)) {
+        // When the oldest unsaved edit was made: a change on disk from before it was never taken in.
+        let since = self.dirty_since.and_then(|t| web_time::SystemTime::now().checked_sub(t.elapsed()));
+        match self.store.with(Some(&id), |s| s.save_editor_naming_later_since(&id, doc, since)) {
             Ok((meta, name_due)) => {
                 // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
                 if name_due { self.queue_tree_write(crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename { id: id.clone(), title: title.trim().to_string(), gesture: None }), cx); }
