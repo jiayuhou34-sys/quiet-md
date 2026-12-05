@@ -148,12 +148,11 @@ pub fn resolve_anchor(chapter: &BookChapter, anchor: &TextAnchor) -> Option<Reso
         let suffix_score = matching_chars(&text.text[end..], &anchor.suffix_ctx);
         candidates.push(Candidate { range, distance, context_score: prefix_score + suffix_score });
     }
-    let nearby = candidates.iter().filter(|candidate| candidate.distance <= 2).min_by(|a, b| {
-        b.context_score.cmp(&a.context_score).then_with(|| a.distance.cmp(&b.distance))
+    let best = candidates.iter().min_by(|a, b| {
+        b.context_score.cmp(&a.context_score)
+            .then_with(|| (b.distance <= 2).cmp(&(a.distance <= 2)))
+            .then_with(|| a.distance.cmp(&b.distance))
     });
-    let best = nearby.or_else(|| candidates.iter().min_by(|a, b| {
-        b.context_score.cmp(&a.context_score).then_with(|| a.distance.cmp(&b.distance))
-    }));
     best.map(|candidate| {
         let mut range = candidate.range.clone();
         if anchor.prefix_ctx.is_empty() && anchor.suffix_ctx.is_empty() && range.start_block == anchor.start_block {

@@ -222,6 +222,29 @@ fn collapses_whitespace_but_preserves_pre_and_common_footnotes() {
     assert!(chapter.blocks[4].spans.iter().all(|s| s.marks.bold && s.marks.italic && s.marks.underline));
 }
 
+#[test]
+fn epub3_type_attributes_work_with_nonstandard_footnote_ids() {
+    let chapter = parse_xhtml_to_blocks(r##"<html xmlns:epub="http://www.idpf.org/2007/ops"><body><p>注<a epub:type="noteref" href="#ref-alpha">1</a></p><aside epub:type="footnote" id="ref-alpha"><p>独立脚注</p></aside></body></html>"##, "ch.xhtml").unwrap();
+    assert_eq!(chapter.footnotes["ref-alpha"][0].plain_text(), "独立脚注");
+    assert!(chapter.blocks[0].spans.iter().any(|span| span.marks.link == Some(InlineLink::Footnote("ref-alpha".into()))));
+}
+
+#[test]
+fn css_comments_at_rules_and_nested_style_text_are_handled() {
+    let chapter = parse_xhtml_to_blocks(r##"<html><head><style>
+        /* leading comment */.center { text-align: center; }
+        @media screen { p { text-indent: 1.5em; } .inside { text-align: justify; } }
+        @page { margin: 1em; }
+        @font-face { font-family: Example; }
+        .after { text-align: right; }
+    </style></head><body><p class="center">居中</p><p class="inside">媒体</p><p class="after">后续</p><pre>甲<style>.ignored { text-align: center; }</style>乙<script>bad()</script></pre></body></html>"##, "ch.xhtml").unwrap();
+    assert_eq!(chapter.blocks[0].align, TextAlign::Center);
+    assert_eq!(chapter.blocks[0].text_indent_em, 1.5);
+    assert_eq!(chapter.blocks[1].align, TextAlign::Justify);
+    assert_eq!(chapter.blocks[2].align, TextAlign::End);
+    assert_eq!(chapter.blocks[3].plain_text(), "甲乙");
+}
+
 fn chapter(blocks: &[&str]) -> BookChapter {
     BookChapter {
         href: "OEBPS/ch.xhtml".into(),
@@ -270,6 +293,18 @@ fn fuzzy_relocates_shifted_cross_block_and_disambiguates_with_context() {
     assert_eq!(cross_resolved.confidence, AnchorMatch::Fuzzy);
     assert_eq!((cross_resolved.start_block, cross_resolved.start_utf8), (2, 0));
     assert_eq!((cross_resolved.end_block, cross_resolved.end_utf8), (3, "下一".len()));
+}
+
+#[test]
+fn strong_context_beats_unrelated_nearby_duplicate_after_three_block_shift() {
+    let original = chapter(&["开头", "前缀关键词后缀"]);
+    let text = original.blocks[1].plain_text();
+    let start = text.find("关键词").unwrap();
+    let anchor = build_anchor(&original, 1, start, 1, start + "关键词".len()).unwrap();
+    let moved = chapter(&["无关关键词", "新增一", "新增二", "新增三", "前缀关键词后缀"]);
+    let resolved = resolve_anchor(&moved, &anchor).unwrap();
+    assert_eq!(resolved.confidence, AnchorMatch::Fuzzy);
+    assert_eq!((resolved.start_block, resolved.start_utf8, resolved.end_block), (4, start, 4));
 }
 
 #[test]

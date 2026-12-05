@@ -321,7 +321,7 @@ impl Parser<'_> {
     }
 
     fn image(&mut self, node: &Handle, path: &str, caption: Option<String>) {
-        let Some(src) = attribute(node, "src").or_else(|| attribute(node, "href")) else { return; };
+        let Some(src) = attribute(node, "src").or_else(|| attribute(node, "href")).or_else(|| attribute(node, "xlink:href")) else { return; };
         self.push(BookBlock {
             index: 0,
             dom_path: path.to_string(),
@@ -420,7 +420,7 @@ fn collect_inline(node: &Handle, mut marks: TextMarks, preserve: bool, parser: &
             marks.strike |= style.strike.unwrap_or(false);
             if tag == "a" {
                 let href = attribute(node, "href").unwrap_or_default();
-                let epub_type = attribute(node, "epub:type").or_else(|| attribute(node, "type")).unwrap_or_default();
+                let epub_type = attribute(node, "epub:type").unwrap_or_default();
                 marks.link = Some(classify_link(parser.spine_href, &href, &epub_type));
             }
             collect_inline_children(node, marks, preserve || tag == "pre", parser, out);
@@ -554,17 +554,67 @@ fn parse_style(css: &str) -> Style {
 
 fn collect_styles(node: &Handle, rules: &mut Vec<CssRule>) {
     if tag_name(node) == Some("style") {
-        let css = raw_text(node);
-        for rule in css.split('}') {
-            let Some((selectors, body)) = rule.split_once('{') else { continue; };
-            for selector in selectors.split(',') {
-                let selector = selector.split_whitespace().last().unwrap_or("").trim();
-                if selector.is_empty() || selector.starts_with('@') { continue; }
-                rules.push(CssRule { selector: selector.trim_end_matches('>').to_string(), style: parse_style(body) });
-            }
-        }
+        parse_css_rules(&strip_css_comments(&style_text(node)), rules);
     }
     for child in node.children.borrow().iter() { collect_styles(child, rules); }
+}
+
+fn style_text(node: &Handle) -> String {
+    let mut out = String::new();
+    for child in node.children.borrow().iter() {
+        if let NodeData::Text { contents } = &child.data { out.push_str(&contents.borrow()); }
+    }
+    out
+}
+
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start + 2..].find("*/") else { return out; };
+        rest = &rest[start + 2 + end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn parse_css_rules(css: &str, rules: &mut Vec<CssRule>) {
+    let mut rest = css;
+    while let Some(open) = rest.find('{') {
+        if let Some(semi) = rest.find(';') && semi < open {
+            rest = &rest[semi + 1..];
+            continue;
+        }
+        let Some(close) = matching_css_brace(rest, open) else { break; };
+        let selector = rest[..open].trim();
+        let body = &rest[open + 1..close];
+        if selector.starts_with('@') {
+            if selector.get(..6).is_some_and(|name| name.eq_ignore_ascii_case("@media")) {
+                parse_css_rules(body, rules);
+            }
+        } else {
+            for selector in selector.split(',').map(str::trim).filter(|selector| !selector.is_empty()) {
+                rules.push(CssRule { selector: selector.to_string(), style: parse_style(body) });
+            }
+        }
+        rest = &rest[close + 1..];
+    }
+}
+
+fn matching_css_brace(css: &str, open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (offset, ch) in css[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 { return Some(open + offset); }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn selector_matches(selector: &str, node: &Handle) -> bool {
@@ -582,7 +632,7 @@ fn selector_matches(selector: &str, node: &Handle) -> bool {
 fn collect_footnotes(node: &Handle, out: &mut Vec<(String, Handle)>) {
     if let Some(tag) = tag_name(node) {
         let id = attribute(node, "id");
-        let epub_type = attribute(node, "epub:type").or_else(|| attribute(node, "type")).unwrap_or_default();
+        let epub_type = attribute(node, "epub:type").unwrap_or_default();
         let typed = tag == "aside" && epub_type.split_whitespace().any(|v| v == "footnote");
         let common = matches!(tag, "aside" | "div" | "li" | "section") && id.as_deref().is_some_and(|id| {
             let id = id.to_ascii_lowercase();
@@ -617,14 +667,18 @@ fn tag_name(node: &Handle) -> Option<&str> {
 
 fn attribute(node: &Handle, name: &str) -> Option<String> {
     let NodeData::Element { attrs, .. } = &node.data else { return None; };
-    let local = name.rsplit(':').next().unwrap_or(name);
-    attrs.borrow().iter().find(|attr| attr.name.local.as_ref() == local).map(|attr| attr.value.to_string())
+    let attrs = attrs.borrow();
+    let exact = attrs.iter().find(|attr| attr.name.local.as_ref() == name);
+    let fallback = if name == "xlink:href" {
+        attrs.iter().find(|attr| attr.name.local.as_ref() == "href")
+    } else { None };
+    exact.or(fallback).map(|attr| attr.value.to_string())
 }
 
 fn raw_text(node: &Handle) -> String {
     match &node.data {
         NodeData::Text { contents } => contents.borrow().to_string(),
-        NodeData::Element { name, .. } if matches!(name.local.as_ref(), "script" | "style") && tag_name(node) != Some("style") => String::new(),
+        NodeData::Element { name, .. } if matches!(name.local.as_ref(), "script" | "style") => String::new(),
         _ => {
             let mut out = String::new();
             for child in node.children.borrow().iter() { out.push_str(&raw_text(child)); }
