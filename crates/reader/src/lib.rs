@@ -25,7 +25,10 @@ pub use annotation::{
 };
 pub use api::{ReaderCommand, ReaderError, ReaderEvent, ReaderSnapshot, Result};
 pub use engine::ReaderEngine;
-pub use epub::{ChapterCache, DEFAULT_CHAPTER_CACHE_CAPACITY, EpubBook, EpubReader, LruChapterCache};
+pub use epub::{
+    ChapterCache, CoverImage, DEFAULT_CHAPTER_CACHE_CAPACITY, EpubBook, EpubReader, LruChapterCache,
+    extract_cover, sniff_image_media_type,
+};
 pub use fs::{BookFs, MemBookFs, StdBookFs};
 pub use model::{
     BlockKind, BookBlock, BookChapter, BookId, BookMeta, HighlightColor, InlineLink, InlineSpan,
