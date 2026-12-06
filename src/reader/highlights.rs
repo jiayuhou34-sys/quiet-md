@@ -1,4 +1,4 @@
-use crate::design::{Button, ButtonSize};
+use crate::design::{Button, ButtonSize, color};
 use crate::reader::selection::TextPosition;
 use crate::reader::viewport::{highlight_ink, anchor_bounds, HitMap};
 use gpui::*;
@@ -39,12 +39,10 @@ pub fn annotation_anchor(annotations: &[Annotation], id: &str) -> Option<TextAnc
     annotations.iter().find(|a| a.id == id && !a.deleted).map(|a| a.anchor.clone())
 }
 
-pub fn bounds_for_annotations(annotations: &[Annotation], ids: &[String], hits: &HitMap) -> Option<Bounds<Pixels>> {
-    ids.iter().find_map(|id| annotation_anchor(annotations, id).and_then(|a| anchor_bounds(hits, &a)))
-}
-
-pub(crate) fn has_non_zero_bounds(bounds: Option<Bounds<Pixels>>) -> bool {
-    bounds.is_some_and(|b| b.size.width > px(0.) || b.size.height > px(0.))
+/// The box of the annotation being shown (`current`), else of the first of `ids` that is drawn.
+pub fn bounds_for_annotations(annotations: &[Annotation], ids: &[String], current: Option<&str>, hits: &HitMap) -> Option<Bounds<Pixels>> {
+    let of = |id: &str| annotation_anchor(annotations, id).and_then(|a| anchor_bounds(hits, &a));
+    current.and_then(of).or_else(|| ids.iter().find_map(|id| of(id)))
 }
 
 pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
@@ -56,16 +54,14 @@ pub fn note_badge(ids: Vec<String>, color: HighlightColor, on_click: impl Fn(&mu
     crate::ui::TipExt::tip(btn.on_click(move |_, window, cx| on_click(window, cx)), tip, None).into_any_element()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::has_non_zero_bounds;
-    use gpui::{Bounds, point, px, size};
-
-    #[test]
-    fn non_zero_bounds_rejects_missing_and_empty_rects() {
-        assert!(!has_non_zero_bounds(None));
-        assert!(!has_non_zero_bounds(Some(Bounds::default())));
-        assert!(has_non_zero_bounds(Some(Bounds { origin: point(px(10.), px(20.)), size: size(px(12.), px(0.)) })));
-        assert!(has_non_zero_bounds(Some(Bounds { origin: point(px(10.), px(20.)), size: size(px(0.), px(18.)) })));
-    }
+/// A highlight colour to pick: its ink as an 18pt dot in a 26pt circle, the picked one in a 2pt
+/// `ring` round it with a 2pt gap. Fills all the way down, not a border on the dot: GPUI draws a
+/// hairline round a small corner coarsely, which showed as jaggies round the old swatches.
+pub fn color_dot(id: impl Into<ElementId>, hue: HighlightColor, picked: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+    div().id(id).flex_none().size(px(26.)).rounded_full().flex().items_center().justify_center().cursor_default()
+        .bg(if picked { color::ring() } else { transparent_black() })
+        .child(div().size(px(22.)).rounded_full().flex().items_center().justify_center().bg(color::popover())
+            .hover(move |s| s.bg(if picked { color::popover() } else { color::accent() }))
+            .child(div().size(px(18.)).rounded_full().bg(highlight_ink(hue))))
+        .on_click(on_click)
 }

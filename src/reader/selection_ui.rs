@@ -1,6 +1,7 @@
-use crate::design::{Button, Swatch, Toolbar};
+use crate::design::{Button, Toolbar};
+use crate::reader::highlights::color_dot;
 use crate::reader::selection::{TextPosition, anchor_for_selection};
-use crate::reader::{ReaderView, highlight_ink};
+use crate::reader::ReaderView;
 use gpui::*;
 use quiet_reader::{BookChapter, HighlightColor, TextAnchor};
 
@@ -40,15 +41,15 @@ pub fn selection_bar(anchor: TextAnchor, bounds: Bounds<Pixels>, window: &Window
     let mut bar = Toolbar::new("reader-selection-bar");
     for color in HighlightColor::ALL {
         let anchor = anchor.clone();
-        bar = bar.child(Swatch::new(format!("reader-selection-color-{}", color.as_str()), highlight_ink(color)).sized(20.)
-            .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(anchor.clone(), color, String::new(), false, window, cx))));
+        bar = bar.child(color_dot(format!("reader-selection-color-{}", color.as_str()), color, false,
+            cx.listener(move |reader, _, window, cx| reader.create_highlight(anchor.clone(), color, String::new(), false, window, cx))));
     }
     let note_anchor = anchor.clone();
     bar = bar.child(Button::ghost("reader-selection-note").sized(crate::design::ButtonSize::Sm).icon("pen-line").label(crate::settings::tr("写批注", "Annotate"))
         .on_click(cx.listener(move |reader, _, window, cx| reader.create_highlight(note_anchor.clone(), HighlightColor::Yellow, String::new(), true, window, cx))));
     bar = bar.child(Button::ghost("reader-selection-copy").sized(crate::design::ButtonSize::Sm).icon("copy").label(crate::settings::tr("复制引用", "Copy Quote"))
         .on_click(cx.listener(move |reader, _, _, cx| reader.copy_anchor(&anchor, cx))));
-    let width = 390.;
+    let width = 420.;
     let x = (bounds.center().x - px(width / 2.)).clamp(px(8.), (window.viewport_size().width - px(width + 8.)).max(px(8.)));
     let y = (bounds.top() - px(48.)).max(px(8.));
     deferred(anchored().position(point(x, y)).child(bar)).with_priority(3).into_any_element()

@@ -6,7 +6,6 @@ mod layout;
 mod page_anim;
 mod paged;
 mod paged_view;
-mod popover;
 mod popover_view;
 mod progress;
 mod progress_view;
@@ -26,7 +25,6 @@ pub use popover_view::AnnotationPopoverState;
 pub use scroll::ScrollViewport;
 pub use selection_ui::SelectionController;
 pub use vfs_bridge::VfsBookFs;
-pub use viewport::highlight_ink;
 
 use crate::design::{Button, ButtonSize, Segment, Segmented, color};
 use crate::editor_theme::Theme;
@@ -845,8 +843,14 @@ impl ReaderView {
     pub(crate) fn open_annotation_ids(&mut self, ids: Vec<String>, focus: bool, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         if ids.is_empty() { return }
         self.flush_note(cx);
-        let bounds = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &ids, &self.hits).unwrap_or_default();
-        self.popover = Some(AnnotationPopoverState { ids, selected: 0, anchor: bounds, expanded_quote: false, confirm_delete: false });
+        let bounds = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &ids, ids.first().map(String::as_str), &self.hits);
+        self.popover = Some(AnnotationPopoverState { ids, selected: 0, resolved: bounds.is_some(), anchor: bounds.unwrap_or_default(), opened_at: Instant::now(), expanded_quote: false, confirm_delete: false });
+        // the text may be laid out only after this frame: look again once it has had the time, and
+        // failing that show the popover at the top of the page
+        cx.spawn(async move |reader, cx| {
+            cx.background_executor().timer(popover_view::POPOVER_SETTLE + Duration::from_millis(20)).await;
+            let _ = reader.update(cx, |reader, cx| if reader.popover.as_ref().is_some_and(|p| !p.resolved) { cx.notify() });
+        }).detach();
         self.load_popover_editor(cx);
         self.note_focus_subscription = window.as_deref_mut().zip(self.note_input.clone()).map(|(window, field)| {
             let handle = field.focus_handle(cx);
@@ -906,6 +910,14 @@ impl ReaderView {
         let (Some(id), Some(field)) = (self.popover.as_ref().and_then(|p| p.current_id()).map(str::to_string), self.note_input.clone()) else { return };
         if let Some(annotation) = self.annotation(&id) {
             field.update(cx, |field, cx| if field.text != annotation.note { field.set_text(&annotation.note, cx); });
+        }
+    }
+
+    /// Where the popover hangs when the text it annotates is not laid out: the top of the reading area.
+    fn popover_fallback_anchor(&self, window: &Window) -> Bounds<Pixels> {
+        match self.body_bounds.get() {
+            Some(b) => Bounds::new(point(b.origin.x, b.top()), size(b.size.width, px(0.))),
+            None => Bounds::new(point(px(0.), px(0.)), size(window.viewport_size().width, px(0.))),
         }
     }
 
@@ -1068,9 +1080,10 @@ impl Render for ReaderView {
             if let Some(anchor) = self.pending_anchor.take() { self.restore_anchor(anchor); }
         }
         if let Some(popover) = &mut self.popover
-            && let Some(bounds) = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &popover.ids, &self.hits)
+            && let Some(bounds) = highlights::bounds_for_annotations(&self.engine.snapshot().annotations, &popover.ids, popover.current_id(), &self.hits)
         {
             popover.anchor = bounds;
+            popover.resolved = true;
         }
         let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         // a key's scroll slides a frame at a time, and each frame asks for the next
@@ -1116,8 +1129,8 @@ impl Render for ReaderView {
         let weak_anchor = cx.weak_entity();
         let hits_probe = self.hits.clone();
         let popover_probe = self.popover.as_ref()
-            .filter(|p| p.anchor.size.width == px(0.) && p.anchor.size.height == px(0.))
-            .map(|p| (p.ids.clone(), self.engine.snapshot().annotations.clone()));
+            .filter(|p| !p.resolved)
+            .map(|p| (p.ids.clone(), p.current_id().map(str::to_string), self.engine.snapshot().annotations.clone()));
         let size_probe = canvas(move |bounds, _, cx| {
             let prev = bounds_cell.get();
             let size_changed = prev.is_none_or(|p| {
@@ -1143,8 +1156,8 @@ impl Render for ReaderView {
                 });
             }
         }, move |_, _, _, cx| {
-            if let Some((ids, annotations)) = &popover_probe
-                && highlights::has_non_zero_bounds(highlights::bounds_for_annotations(annotations, ids, &hits_probe))
+            if let Some((ids, current, annotations)) = &popover_probe
+                && highlights::bounds_for_annotations(annotations, ids, current.as_deref(), &hits_probe).is_some()
             {
                 let _ = weak_anchor.update(cx, |_, cx| cx.notify());
             }

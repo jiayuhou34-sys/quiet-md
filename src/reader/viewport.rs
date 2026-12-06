@@ -57,13 +57,22 @@ pub fn nearest_hit_at(hits: &HitMap, at: Point<Pixels>) -> Option<TextPosition> 
     Some(p)
 }
 
+/// The rect an anchor covers of what is drawn: both ends' line boxes, else the one end that is
+/// drawn, else the box of the first block of it that is. An anchor that runs over a page break has
+/// only one end on the page, and one that runs over several blocks may have neither.
+fn span(head: Option<Bounds<Pixels>>, tail: Option<Bounds<Pixels>>, block: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+    match (head, tail) {
+        (Some(a), Some(b)) => Some(Bounds::from_corners(point(a.left().min(b.left()), a.top().min(b.top())), point(a.right().max(b.right()), a.bottom().max(b.bottom())))),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => block,
+    }
+}
+
 pub fn anchor_bounds(hits: &HitMap, anchor: &TextAnchor) -> Option<Bounds<Pixels>> {
     let hits = hits.borrow();
-    let a = hits.get(&anchor.start_block)?.source_bounds(anchor.start_utf8, anchor.start_utf8)?.origin;
+    let head = hits.get(&anchor.start_block).and_then(|h| h.source_bounds(anchor.start_utf8, anchor.start_utf8));
     let tail = hits.get(&anchor.end_block).and_then(|h| h.source_bounds(anchor.end_utf8, anchor.end_utf8));
-    let b = tail.map_or(a, |b| b.origin);
-    let line = hits.get(&anchor.start_block)?.layout.line_height();
-    Some(Bounds::from_corners(point(a.x.min(b.x), a.y.min(b.y)), point(a.x.max(b.x), b.y.max(a.y) + line)))
+    span(head, tail, hits.range(anchor.start_block..=anchor.end_block).next().map(|(_, h)| h.bounds))
 }
 
 pub fn highlight_fill(color: HighlightColor) -> Hsla {
@@ -353,4 +362,26 @@ pub fn inline_link_at(block: &BookBlock, utf8: usize) -> Option<InlineLink> {
         offset = end;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::span;
+    use gpui::{Bounds, Pixels, point, px, size};
+
+    fn b(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds::new(point(px(x), px(y)), size(px(w), px(h))) }
+
+    #[test]
+    fn span_unions_the_two_ends_it_is_given() {
+        assert_eq!(span(Some(b(10., 20., 30., 16.)), Some(b(100., 60., 40., 16.)), None), Some(b(10., 20., 130., 56.)));
+        assert_eq!(span(Some(b(10., 20., 30., 16.)), Some(b(100., 60., 40., 16.)), Some(b(0., 0., 400., 300.))), Some(b(10., 20., 130., 56.)));
+    }
+
+    #[test]
+    fn span_takes_the_drawn_end_then_the_block() {
+        assert_eq!(span(Some(b(10., 20., 30., 16.)), None, Some(b(0., 0., 400., 300.))), Some(b(10., 20., 30., 16.)));
+        assert_eq!(span(None, Some(b(100., 60., 40., 16.)), Some(b(0., 0., 400., 300.))), Some(b(100., 60., 40., 16.)));
+        assert_eq!(span(None, None, Some(b(0., 0., 400., 300.))), Some(b(0., 0., 400., 300.)));
+        assert_eq!(span(None, None, None), None);
+    }
 }
