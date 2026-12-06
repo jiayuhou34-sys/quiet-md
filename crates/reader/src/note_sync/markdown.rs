@@ -217,6 +217,7 @@ pub(crate) fn parse(content: &str) -> ParsedMarkdownNote {
             continue;
         }
         if link.color.is_none() {
+            // Older notes carried the color as a heading label instead of a link parameter.
             link.color = HighlightColor::ALL.into_iter().find(|color| first_content.contains(color.quote_label_zh()));
         }
         let start = line.start;
@@ -253,7 +254,9 @@ fn push_quoted_line(out: &mut String, line: &str) {
 }
 
 pub(crate) fn format_callout(ann: &Annotation) -> String {
-    let mut out = format!("> [!quote] {} · [回到原文]({})\n", ann.color.quote_label_zh(), ann.note_link().to_url());
+    // The heading carries only a neutral dot; the color travels in the link query, and `parse`
+    // still accepts the `黄色摘录`-style labels written by older versions.
+    let mut out = format!("> [!quote] ● [回到原文]({})\n", ann.note_link().to_url());
     for line in ann.quote.split('\n') {
         push_quoted_line(&mut out, line);
     }

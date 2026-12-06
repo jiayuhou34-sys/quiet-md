@@ -207,7 +207,6 @@ fn pull_applies_note_color_and_callout_deletion_to_sidecar_model() {
     let target = parsed.callouts.iter().find(|c| c.link.ann_id == "first").unwrap();
     let block = text[target.byte_range.0..target.byte_range.1].to_string();
     let edited = block
-        .replace("黄色摘录", "绿色摘录")
         .replace("color=yellow", "color=green")
         .replace("**批注**：原始批注 first", "**批注**：磁盘批注\n>\n> 第二段");
     text.replace_range(target.byte_range.0..target.byte_range.1, &edited);
@@ -497,4 +496,33 @@ fn prune_empty_chapters_removes_only_headings_without_callouts_or_handwriting() 
     assert!(!text.contains("ann=empty"));
     assert!(!text.contains("ann=written"));
     assert!(text.contains("ann=remaining"));
+}
+
+#[test]
+fn callout_heading_keeps_only_a_dot_and_legacy_labels_still_parse() {
+    let id = BookId::new("bk_heading");
+    let ann = annotation(&id, "a1", "第一章", 1, 0);
+    let block = NoteSyncEngine::<MemBookFs>::format_annotation_callout(&ann).unwrap();
+    assert_eq!(block.lines().next().unwrap(), "> [!quote] ● [回到原文](quiet://book/bk_heading?ann=a1&color=yellow)");
+    assert!(!block.contains("黄色摘录"));
+
+    let sync = engine(&MemBookFs::new());
+    let legacy = "> [!quote] 绿色摘录 · [回到原文](quiet://book/bk_heading?ann=a1)\n> 摘录 a1\n>\n> **批注**：旧笔记";
+    let parsed = sync.parse_markdown_note(legacy).unwrap();
+    assert_eq!(parsed.callouts.len(), 1);
+    assert_eq!(parsed.callouts[0].link.color, Some(HighlightColor::Green));
+    assert_eq!(parsed.callouts[0].note, "旧笔记");
+
+    let fs = MemBookFs::new();
+    let sync = engine(&fs);
+    let mut base = baseline(&id);
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", std::slice::from_ref(&ann), &mut base).unwrap();
+    let path = Path::new("/lib").join(&outcome.note_path);
+    let old = fs.read_to_string(&path).unwrap().replacen("● [回到原文]", "黄色摘录 · [回到原文]", 1);
+    fs.write_atomic_str(&path, &old).unwrap();
+    let outcome = sync.push_to_markdown(&book_meta("测试书"), &sidecar(&id, "测试书"), "书架/test.epub", &[ann], &mut base).unwrap();
+    assert_eq!(outcome.updated, 1);
+    let text = fs.read_to_string(&path).unwrap();
+    assert!(text.contains("> [!quote] ● [回到原文](quiet://book/bk_heading?ann=a1&color=yellow)"));
+    assert!(!text.contains("黄色摘录"));
 }

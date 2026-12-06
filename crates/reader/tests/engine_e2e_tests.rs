@@ -247,9 +247,11 @@ fn e2e_create_highlights_across_chapters_generates_ordered_markdown_callouts() {
     assert!(note_text.contains(&format!("book_id: \"{book_id}\"")));
     assert!(note_text.contains("## 第一章 地方政府的权力与事务"));
     assert!(note_text.contains("## 第二章 财税与政府行为"));
-    assert!(note_text.contains("> [!quote] 黄色摘录 · [回到原文](quiet://book/"));
-    assert!(note_text.contains("> [!quote] 绿色摘录 · [回到原文](quiet://book/"));
-    assert!(note_text.contains("> [!quote] 蓝色摘录 · [回到原文](quiet://book/"));
+    assert!(note_text.contains("> [!quote] ● [回到原文](quiet://book/"));
+    assert!(note_text.contains("&color=yellow)"));
+    assert!(note_text.contains("&color=green)"));
+    assert!(note_text.contains("&color=blue)"));
+    assert!(!note_text.contains("摘录 · [回到原文]"));
     assert!(note_text.contains("> **批注**：规模经济与激励相容"));
     assert!(note_text.contains("> **批注**：行政体系结构"));
     assert!(note_text.contains("> **批注**：央地财政重构起点"));
@@ -310,7 +312,6 @@ fn e2e_bidirectional_markdown_sync_preserves_handwritten_prose_and_pulls_edits_a
     let parsed = engine.note_sync().parse_markdown_note(&md).unwrap();
     let c1 = parsed.callouts.iter().find(|c| c.link.ann_id == id1).unwrap();
     let c1_edited = md[c1.byte_range.0..c1.byte_range.1]
-        .replace("黄色摘录", "紫色摘录")
         .replace("color=yellow", "color=purple")
         .replace("**批注**：初始批注一", "**批注**：Markdown 端润色后的批注一");
     md.replace_range(c1.byte_range.0..c1.byte_range.1, &c1_edited);

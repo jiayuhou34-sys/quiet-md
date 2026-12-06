@@ -269,7 +269,7 @@ impl NoteLink {
     }
 
     /// Find and parse the first `quiet://book/...` link inside a Markdown line
-    /// (for example a callout heading such as `> [!quote] 黄色摘录 · [回到原文](quiet://book/...)`).
+    /// (for example a callout heading such as `> [!quote] ● [回到原文](quiet://book/...)`).
     pub fn extract_from_markdown(line: &str) -> Option<Self> {
         let lower = line.to_ascii_lowercase();
         let start = lower.find("quiet://book/")?;

@@ -311,7 +311,7 @@ impl HighlightColor {
         }
     }
 
-    /// Callout heading badge in synced Chinese Markdown reading notes (e.g. `"黄色摘录"`).
+    /// Legacy callout heading badge in older Chinese reading notes (e.g. `"黄色摘录"`); parsed but no longer emitted.
     pub fn quote_label_zh(self) -> &'static str {
         match self {
             Self::Yellow => "黄色摘录",
