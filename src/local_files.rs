@@ -64,6 +64,7 @@ impl Workspace {
     pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| p.fs_is_dir());
         let (md, other): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| is_markdown_path(p));
+        let (open_books, other) = self.split_library_epubs(other);
         if !other.is_empty() { self.import_paths(&other, None, true, window, cx); }
         if !dirs.is_empty() { self.add_folders(&dirs, window, cx); }
         let (mut last, mut failed) = (None, false);
@@ -83,7 +84,7 @@ impl Workspace {
         // closes once theirs is up; anything it should show (a library page, a folder, an import, a
         // failure's message) brings it into view.
         let unseen = std::mem::take(&mut self.for_files);
-        let close = (unseen && outside && !failed && dirs.is_empty() && other.is_empty()).then(|| window.window_handle());
+        let close = (unseen && outside && !failed && dirs.is_empty() && other.is_empty() && open_books.is_empty()).then(|| window.window_handle());
         if unseen && close.is_none() { if crate::devtools::scripted() { crate::devtools::start(window, cx) } else { window.activate_window(); } }
         if let Some(id) = last {
             if outside {
@@ -98,7 +99,11 @@ impl Workspace {
                     if close.is_some() { crate::quick_note::open_document(Some(id), opener, cx) } else { crate::quick_note::show_document(id, opener, cx) }
                     if let Some(h) = close { let _ = h.update(cx, |_, window, _| window.remove_window()); }
                 });
+                if let Some(id) = open_books.last() { self.reveal_in_tree(id); self.open(id, window, cx); }
             } else { self.open(&id, window, cx); }
+        } else if let Some(id) = open_books.last() {
+            self.reveal_in_tree(id);
+            self.open(id, window, cx);
         }
         cx.notify();
     }
@@ -246,7 +251,7 @@ impl Incoming {
     fn push_args(&self, args: Vec<String>) {
         let (links, paths): (Vec<String>, Vec<String>) = args.into_iter().partition(|a| is_link(a) || a.starts_with("file://"));
         self.push_urls(links);
-        self.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| (is_markdown_path(p) && p.fs_is_file()) || p.fs_is_dir()));
+        self.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| ((is_markdown_path(p) || crate::reader::is_epub_path(p)) && p.fs_is_file()) || p.fs_is_dir()));
     }
 
     /// What a copy running opens instead (`single_instance`): the files, by full paths (its
@@ -263,7 +268,7 @@ impl Incoming {
         let (links, files): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| is_link(u));
         let paths = files.iter().filter_map(|u| u.strip_prefix("file://")).map(|p| PathBuf::from(crate::markdown::percent_decode(p.trim_end_matches('/'))));
         let mut q = self.0.borrow_mut();
-        q.0.extend(paths.filter(|p| is_markdown_path(p) || p.fs_is_dir()));
+        q.0.extend(paths.filter(|p| is_markdown_path(p) || crate::reader::is_epub_path(p) || p.fs_is_dir()));
         q.1.extend(links);
         drop(q);
         arrived();
@@ -292,10 +297,17 @@ impl Incoming {
                         if self.only_markdown() { crate::open_main_window_for_files(crate::devtools::scripted(), cx) } else { crate::open_main_window(false, None, cx) }
                         return;
                     };
-                    let paths = std::mem::take(&mut self.0.borrow_mut().0);
                     let _ = target.update(cx, |w, window, cx| {
                         // a script never takes the keyboard or the front
                         if !w.for_files && !crate::devtools::scripted() { window.activate_window(); }
+                        let paths = {
+                            let mut q = self.0.borrow_mut();
+                            if w.store.loading() {
+                                let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut q.0).into_iter().partition(|p| !crate::reader::is_epub_path(p));
+                                q.0 = later;
+                                now
+                            } else { std::mem::take(&mut q.0) }
+                        };
                         if !paths.is_empty() { w.open_paths(&paths, window, cx); }
                         if w.store.loading() { return }
                         for link in std::mem::take(&mut self.0.borrow_mut().1) { w.open_link(&link, window, cx); }
@@ -358,6 +370,26 @@ mod tests {
         assert!(!q(&["/notes/a.md", ""], &[]), "a folder goes to the main window");
         assert!(!q(&["/notes/a.md"], &["quietmd://open?path=x"]));
         assert!(!q(&["/notes/a.pdf"], &[]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incoming_accepts_epub_urls_and_args() {
+        let dir = std::env::temp_dir().join(format!("incoming-epub-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let epub = dir.join("三体 典藏版.EPUB");
+        std::fs::write(&epub, b"PK\x03\x04epub").unwrap();
+        let incoming = super::Incoming::default();
+        incoming.push_urls(vec![
+            "file:///tmp/%E4%B8%89%E4%BD%93%20book.epub".into(),
+            "file:///tmp/ignore.pdf".into(),
+        ]);
+        incoming.push_args(vec![epub.to_string_lossy().into_owned()]);
+        let queued = incoming.0.borrow().0.clone();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(queued[0], std::path::PathBuf::from("/tmp/三体 book.epub"));
+        assert_eq!(queued[1], epub);
+        assert!(!incoming.only_markdown());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

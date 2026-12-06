@@ -7,6 +7,15 @@ use fdl_core::vfs::PathExt as _;
 use gpui::*;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn is_epub_path(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).and_then(fdl_core::shown::kind_of_name)
+        .is_some_and(|(kind, _)| kind == DocKind::Book)
+}
+
+pub(crate) fn import_epub(store: &mut crate::store::Store, path: &Path, parent: Option<&str>) -> anyhow::Result<String> {
+    store.import_book_in(path, parent)
+}
+
 impl Workspace {
     pub(crate) fn clear_reader(&mut self) {
         self.reader = None;
@@ -143,6 +152,29 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn split_library_epubs(&mut self, paths: Vec<PathBuf>) -> (Vec<String>, Vec<PathBuf>) {
+        let (mut ids, mut external) = (vec![], vec![]);
+        let mut listed = false;
+        let top_roots: Vec<PathBuf> = self.store.top_dirs().into_iter().filter_map(|d| d.fs_canonicalize().ok()).collect();
+        for p in paths {
+            if !is_epub_path(&p) { external.push(p); continue; }
+            let Some(canon) = p.fs_canonicalize().ok() else { external.push(p); continue; };
+            if !top_roots.iter().any(|r| canon.starts_with(r)) { external.push(p); continue; }
+            let find = |entries: &[Entry], store: &SharedStore| entries.iter().find(|e| e.meta.kind == DocKind::Book
+                && store.file_path(&e.id).and_then(|f| f.fs_canonicalize().ok()).as_ref() == Some(&canon)).map(|e| e.id.clone());
+            let found = find(&self.entries, &self.store).or_else(|| {
+                if !listed {
+                    self.entries.set(self.store.list());
+                    self.sort();
+                    listed = true;
+                }
+                find(&self.entries, &self.store)
+            });
+            match found { Some(id) => ids.push(id), None => external.push(p) }
+        }
+        (ids, external)
+    }
+
     pub(crate) fn notify_reader_note_changed(&self, path: &Path, cx: &mut Context<Self>) {
         if let Some(reader) = self.reader.clone() && reader.read(cx).matches_note_path(path) {
             reader.update(cx, |r, cx| r.reload_external_notes(cx));
@@ -152,5 +184,113 @@ impl Workspace {
                 reader.update(cx, |r, cx| r.reload_external_notes(cx));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{import_epub, is_epub_path};
+    use crate::store::{DocKind, Store};
+    use std::path::Path;
+
+    fn sample_epub_bytes(tag: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0xff, 0xfe, 0x00, 0x80];
+        bytes.extend_from_slice(b"application/epub+zip");
+        bytes.extend_from_slice(tag);
+        bytes
+    }
+
+    #[test]
+    fn epub_path_detection_handles_case_unicode_and_invalid_names() {
+        for ok in ["book.epub", "BOOK.EPUB", "sub/三体 典藏版.Epub", "a.b.ePuB"] {
+            assert!(is_epub_path(Path::new(ok)), "{ok}");
+        }
+        for bad in [".epub", "book.epub.zip", "notes.md", "doc.xml", "noext"] {
+            assert!(!is_epub_path(Path::new(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn epub_import_copies_bytes_verbatim_deduplicates_and_supports_subfolders() {
+        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-epub-import-{}", uuid::Uuid::new_v4()));
+        let src_dir = tmp.join("src");
+        let lib_dir = tmp.join("lib");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src_lower = src_dir.join("三体 典藏版.epub");
+        let src_upper = src_dir.join("三体 典藏版.EPUB");
+        let bytes1 = sample_epub_bytes(b"edition-1");
+        let bytes2 = sample_epub_bytes(b"edition-2");
+        std::fs::write(&src_lower, &bytes1).unwrap();
+        let mut store = Store::open_at(lib_dir.clone()).unwrap();
+
+        let id1 = crate::transfer::import_file(&mut store, &src_lower, None).unwrap();
+        let path1 = store.file_path(&id1).unwrap();
+        assert_eq!(path1.file_name().unwrap(), "三体 典藏版.epub");
+        assert_eq!(std::fs::read(&path1).unwrap(), bytes1);
+        assert_eq!(store.kind(&id1), DocKind::Book);
+
+        // Second import with same name deduplicates with ` (2)` and never touches the first copy or source.
+        std::fs::write(&src_upper, &bytes2).unwrap();
+        let id2 = crate::transfer::import_file(&mut store, &src_upper, None).unwrap();
+        let path2 = store.file_path(&id2).unwrap();
+        assert_eq!(path2.file_name().unwrap(), "三体 典藏版 (2).epub");
+        assert_eq!(std::fs::read(&path2).unwrap(), bytes2);
+        assert_eq!(std::fs::read(&path1).unwrap(), bytes1);
+        assert_eq!(std::fs::read(&src_upper).unwrap(), bytes2);
+
+        // Subfolder import lands inside the target folder and deduplicates independently.
+        let folder = store.create_folder("书架", None).unwrap();
+        let id3 = import_epub(&mut store, &src_upper, Some(&folder)).unwrap();
+        let path3 = store.file_path(&id3).unwrap();
+        assert!(path3.ends_with(Path::new("书架").join("三体 典藏版.epub")));
+        assert_eq!(std::fs::read(&path3).unwrap(), bytes2);
+
+        // Reloading the store from disk lists all imported books as DocKind::Book.
+        let mut reopened = Store::open_at(lib_dir.clone()).unwrap();
+        let books: Vec<_> = reopened.list().into_iter().filter(|e| e.meta.kind == DocKind::Book).collect();
+        assert_eq!(books.len(), 3);
+        assert!(books.iter().any(|e| e.title == "三体 典藏版" && e.meta.parent.is_none()));
+        assert!(books.iter().any(|e| e.title == "三体 典藏版 (2)" && e.meta.parent.is_none()));
+        assert!(books.iter().any(|e| e.title == "三体 典藏版" && e.meta.parent.as_deref() == Some(folder.as_str())));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn epub_coexists_with_markdown_xml_csv_in_batch_and_folder_imports() {
+        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-epub-mix-{}", uuid::Uuid::new_v4()));
+        let src = tmp.join("incoming");
+        let shelf = src.join("读物/科幻");
+        std::fs::create_dir_all(&shelf).unwrap();
+        let epub_bytes = sample_epub_bytes(b"folder-book");
+        std::fs::write(src.join("note.md"), "# Note\n\nhello\n").unwrap();
+        std::fs::write(src.join("page.xml"), "<doc><title>XML Page</title><body><p>hi</p></body></doc>").unwrap();
+        std::fs::write(src.join("data.csv"), "a,b\n1,2\n").unwrap();
+        std::fs::write(src.join("loose.EPUB"), &epub_bytes).unwrap();
+        std::fs::write(shelf.join("Deep Book.EPUB"), &epub_bytes).unwrap();
+        std::fs::write(shelf.join("notes.md"), "inside folder").unwrap();
+
+        let mut store = Store::open_at(tmp.join("lib")).unwrap();
+        let paths = vec![
+            src.join("note.md"),
+            src.join("page.xml"),
+            src.join("data.csv"),
+            src.join("loose.EPUB"),
+            src.join("读物"),
+        ];
+        let _ = store.batch(|s| crate::transfer::import_all(s, &paths, None)).unwrap();
+        let entries = store.list();
+        assert!(entries.iter().any(|e| e.title == "note" && e.meta.markdown));
+        assert!(entries.iter().any(|e| e.title == "XML Page" && e.meta.kind == DocKind::Doc && !e.meta.markdown));
+        assert!(entries.iter().any(|e| e.title == "data" && e.meta.kind == DocKind::Table));
+        let loose = entries.iter().find(|e| e.title == "loose" && e.meta.kind == DocKind::Book).unwrap();
+        assert_eq!(std::fs::read(store.file_path(&loose.id).unwrap()).unwrap(), epub_bytes);
+        let deep = entries.iter().find(|e| e.title == "Deep Book" && e.meta.kind == DocKind::Book).unwrap();
+        let deep_path = store.file_path(&deep.id).unwrap();
+        assert!(deep_path.ends_with(Path::new("读物").join("科幻").join("Deep Book.epub")));
+        assert_eq!(std::fs::read(&deep_path).unwrap(), epub_bytes);
+        assert!(crate::transfer::import_list().iter().any(|(id, ..)| *id == "import-epub"));
+
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

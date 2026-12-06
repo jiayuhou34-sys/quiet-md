@@ -15,6 +15,7 @@ mod toc;
 mod vfs_bridge;
 mod viewport;
 
+pub(crate) use host::{import_epub, is_epub_path};
 pub use layout::{CompactSlots, ReaderChromeMode, SafeAreaInsets};
 #[cfg(mobile)]
 pub use layout::TouchSelectionHook;

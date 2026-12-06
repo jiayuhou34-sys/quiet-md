@@ -3776,6 +3776,34 @@ impl Store {
         Ok(id)
     }
 
+    /// Import an external `.epub` file into folder `parent` as a verbatim copy.
+    pub fn import_book_in(&mut self, src: &std::path::Path, parent: Option<&str>) -> Result<String> {
+        anyhow::ensure!(!self.flat, "旧格式的文档库不能导入电子书");
+        anyhow::ensure!(src.fs_is_file(), "电子书文件不存在");
+        anyhow::ensure!(book_file(src), "文件格式不支持");
+        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or_default().trim();
+        let title = if stem.is_empty() { "未命名电子书" } else { stem };
+        let id = uuid::Uuid::new_v4().to_string();
+        let lock = self.begin_write()?;
+        self.validate_folder(None, parent)?;
+        let t = now();
+        let dir = self.folder_rel(parent);
+        let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(title), Some(DocKind::Book.ext(false)), None));
+        let dest = self.abs(&rel);
+        if let Some(p) = dest.parent() { crate::vfs::create_dir_all(p)?; }
+        self.index.insert(id.clone(), Meta { created: t, modified: t, opened: t, rel, kind: DocKind::Book, ..Default::default() });
+        derive_tree(&mut self.index);
+        if let Err(e) = crate::vfs::copy(src, &dest).map_err(anyhow::Error::from).and_then(|_| self.save_index()) {
+            let _ = crate::vfs::remove_file(&dest);
+            self.index.remove(&id);
+            return Err(e);
+        }
+        self.record_file_change(&id, None);
+        drop(lock);
+        self.place_new(&id, parent)?;
+        Ok(id)
+    }
+
     /// 另存副本 of a 数据表's version: the snapshot's file as a new 数据表 named `title`, beside the original.
     #[cfg(not(target_family = "wasm"))]
     pub fn copy_table_version(&mut self, src: &str, name: &str, title: &str) -> Result<String> {
