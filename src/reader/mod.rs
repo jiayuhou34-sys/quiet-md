@@ -31,7 +31,7 @@ use crate::design::{Button, ButtonSize, Segment, Segmented, color};
 use crate::editor_theme::Theme;
 use crate::input::{TextField, TextFieldEvent};
 use crate::reader::layout::{PagedLayout, ScrollLayout, scroll_layout};
-use crate::reader::page_anim::{OutgoingSpread, PageTurnController, PageTurnDirection};
+use crate::reader::page_anim::{OutgoingSpread, PageTurnController, PageTurnDirection, PageTurnFrame, compute_frame};
 use crate::reader::paged::PageSlice;
 use crate::reader::paged_view::{MeasuredBlock, text_range_in};
 use gpui::{prelude::FluentBuilder, *};
@@ -548,6 +548,119 @@ impl ReaderView {
             .into_any_element()
     }
 
+    /// A page of the spread the turn is leaving, drawn without hit targets: it is on its way out.
+    fn outgoing_page(&self, outgoing: &OutgoingSpread, offset: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let ix = outgoing.spread.start + offset;
+        if offset > 0 && ix >= outgoing.pages.len() { return self.chapter_end_card(outgoing.next_chapter_title.as_deref(), outgoing.layout, false, cx) }
+        self.page_element(&outgoing.chapter, &outgoing.pages, &outgoing.measured, ix, outgoing.layout, None, window, cx)
+    }
+
+    /// The sheet in mid-turn. A page that turns is a sheet of paper: what is still on the page
+    /// stays flat, what has been lifted wraps a cylinder (the frame's `band`), and what has come
+    /// over lies flat on the other side (its `flap`), showing the back of the sheet — the page
+    /// the turn is heading for.
+    fn render_turn(&self, outgoing: &OutgoingSpread, frame: &PageTurnFrame, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let layout = outgoing.layout;
+        let two = layout.columns > 1;
+        let forward = frame.direction == PageTurnDirection::Forward;
+        let column = layout.column_width;
+        let gutter = layout.divider_width;
+        let body_w = if two { column * 2. + gutter } else { column };
+        // The sheet that turns is the right-hand page going forward, the left-hand one going back.
+        let sheet_x = if two && forward { column + gutter } else { 0. };
+        let (flat_x, flat_w) = if forward { (sheet_x, frame.fold) } else { (sheet_x + frame.fold, column - frame.fold) };
+        let band_x = sheet_x + frame.band.start;
+        let band_w = frame.band.end - frame.band.start;
+        let flap_x = sheet_x + frame.flap.start;
+        let flap_w = frame.flap.end - frame.flap.start;
+        let free_x = if forward { flap_x } else { flap_x + flap_w };
+        let flap_visible = flap_w > 0.5 && flap_x + flap_w > 0. && flap_x < body_w;
+
+        let lift = frame.lift;
+        let shade = |x: f32, w: f32, from: Hsla, to: Hsla| {
+            div().absolute().top_0().left(px(x)).w(px(w)).h_full()
+                .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+        };
+        let dark = |a: f32| gpui::black().opacity(a * lift);
+        let lit = |a: f32| gpui::white().opacity(a * lift);
+
+        // The back of the sheet is the page the turn heads for. In a spread that is the incoming
+        // spread's facing page: it travels with the flap and lands exactly where that page will
+        // stand. Where the incoming spread is one wide page it stands in place and the flap
+        // uncovers it. A single page has no facing page to show, so its back is blank paper.
+        let incoming = self.paged.layout;
+        let spread_back = two && incoming.columns > 1;
+        let back = match self.current_chapter() {
+            Some(chapter) if flap_visible && two => {
+                let offset = if forward { 0 } else { 1 };
+                if spread_back && (offset == 0 || self.paged.page + 1 < self.paged.pages.len()) {
+                    let page = self.page_element(&chapter, &self.paged.pages, &self.paged.measured, self.paged.page + offset, incoming, None, window, cx);
+                    // The sheet's free edge is the flap's far end, and the sheet is read from that
+                    // edge: the page's left edge going forward, its right edge going back. Neither
+                    // may travel past where the page will stand once the turn is over.
+                    let x = if forward {
+                        flap_x.max(0.)
+                    } else {
+                        (flap_x + flap_w).min(incoming.column_width * 2. + incoming.divider_width) - incoming.column_width
+                    };
+                    Some((page, x))
+                } else if !spread_back {
+                    let page = self.page_element(&chapter, &self.paged.pages, &self.paged.measured, self.paged.page, incoming, None, window, cx);
+                    Some((page, 0.))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let paper = if back.is_some() { Theme::bg_body() } else { crate::theme::raised(Theme::bg_body()) };
+
+        // Under the sheet: the spread the turn is heading for.
+        let mut turn = div().relative().size_full().overflow_hidden().child(match self.current_chapter() {
+            Some(chapter) => self.render_spread(&chapter, &self.paged.pages, &self.paged.measured, self.paged.group(), incoming, self.next_chapter_label().as_deref(), Some(&self.hits), true, window, cx),
+            None => div().size_full().into_any_element(),
+        });
+        // The page of the old spread that stays where it is, beside the sheet.
+        if two {
+            let staying = self.outgoing_page(outgoing, if forward { 0 } else { 1 }, window, cx);
+            turn = turn.child(div().absolute().top_0().left(px(if forward { 0. } else { column + gutter })).w(px(column)).h_full().overflow_hidden()
+                .bg(Theme::bg_body()).child(staying));
+        }
+        // The lifted sheet shades the page it is uncovering.
+        let crest = 14. + 1.4 * frame.radius;
+        turn = turn.child(if forward { shade(sheet_x + frame.fold, crest, dark(0.34), dark(0.)) } else { shade(sheet_x + frame.fold - crest, crest, dark(0.), dark(0.34)) });
+        // What is still flat on the page, cut at the fold.
+        if flat_w > 0.5 {
+            let sheet = self.outgoing_page(outgoing, if two && forward { 1 } else { 0 }, window, cx);
+            turn = turn.child(div().absolute().top_0().left(px(flat_x)).w(px(flat_w)).h_full().overflow_hidden().bg(Theme::bg_body())
+                .child(div().absolute().top_0().left(px(sheet_x - flat_x)).w(px(column)).h_full().child(sheet)));
+        }
+        // The sheet's free edge shades the page it has come down on.
+        let edge = 8. + 0.5 * frame.radius;
+        turn = turn.child(if forward { shade(free_x - edge, edge, dark(0.), dark(0.24)) } else { shade(free_x, edge, dark(0.24), dark(0.)) });
+        // The flap: the back of the sheet, lying flat on the other side of the curl.
+        if flap_visible {
+            let mut flap = div().absolute().top_0().left(px(flap_x)).w(px(flap_w)).h_full().overflow_hidden().bg(paper);
+            if let Some((page, x)) = back {
+                flap = flap.child(div().absolute().top_0().left(px(x - flap_x)).w(px(incoming.column_width)).h_full().child(page));
+            }
+            let (near, far) = if forward { (dark(0.03), dark(0.14)) } else { (dark(0.14), dark(0.03)) };
+            turn = turn.child(flap
+                .child(shade(0., flap_w, near, far))
+                // The paper's own edge: a shade in the light look, a rim of light in the dark one, where a shadow would not show.
+                .child(div().absolute().top_0().left(px(if forward { 0. } else { flap_w - 1. })).w(px(1.)).h_full()
+                    .bg(if crate::theme::dark() { lit(0.16) } else { dark(0.28) })));
+        }
+        // The curl: the paper wrapped over the cylinder, lit on top and dark in the crease at the fold.
+        if band_w > 0.5 && band_x + band_w > 0. && band_x < body_w {
+            let half = band_w / 2.;
+            turn = turn.child(div().absolute().top_0().left(px(band_x)).w(px(band_w)).h_full().bg(paper))
+                .child(if forward { shade(band_x, half, dark(0.14), lit(0.18)) } else { shade(band_x, half, dark(0.38), lit(0.18)) })
+                .child(if forward { shade(band_x + half, half, lit(0.18), dark(0.38)) } else { shade(band_x + half, half, lit(0.18), dark(0.14)) });
+        }
+        turn.into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn block_element(
         &self,
@@ -957,62 +1070,37 @@ impl Render for ReaderView {
         }
         let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         if is_paged { self.hits.borrow_mut().clear(); } else { self.prune_scroll_hits(); }
-        let anim_frame = if is_paged {
-            self.page_anim.sample(Instant::now(), body_w, crate::phone::system().reduce_motion)
-                .map(|(outgoing, frame)| (outgoing.clone(), frame))
+        let turn = if is_paged {
+            self.page_anim.sample(Instant::now(), crate::phone::system().reduce_motion)
         } else {
             self.page_anim.cancel();
             None
         };
+        let anim_frame = turn.map(|(outgoing, direction, progress)| {
+            let layout = outgoing.layout;
+            (outgoing, compute_frame(direction, progress, layout.column_width, layout.divider_width))
+        });
         if anim_frame.is_some() { window.request_animation_frame(); }
         let body_inner = match self.engine.snapshot().view_mode {
             ViewMode::Scroll => list(self.scroll.list.clone(), cx.processor(Self::scroll_item)).size_full().into_any_element(),
-            ViewMode::Paged => {
-                let chapter = self.current_chapter();
-                let next_label = self.next_chapter_label();
-                let current_spread = match &chapter {
+            ViewMode::Paged => match anim_frame {
+                Some((outgoing, frame)) => self.render_turn(&outgoing, &frame, window, cx),
+                None => match self.current_chapter() {
                     Some(chapter) => self.render_spread(
-                        chapter,
+                        &chapter,
                         &self.paged.pages,
                         &self.paged.measured,
                         self.paged.group(),
                         self.paged.layout,
-                        next_label.as_deref(),
+                        self.next_chapter_label().as_deref(),
                         Some(&self.hits),
                         true,
                         window,
                         cx,
                     ),
                     None => div().size_full().into_any_element(),
-                };
-                if let Some((outgoing, frame)) = anim_frame {
-                    let outgoing_spread = self.render_spread(
-                        &outgoing.chapter,
-                        &outgoing.pages,
-                        &outgoing.measured,
-                        outgoing.spread.clone(),
-                        outgoing.layout,
-                        outgoing.next_chapter_title.as_deref(),
-                        None,
-                        false,
-                        window,
-                        cx,
-                    );
-                    let edge_line = match frame.direction {
-                        PageTurnDirection::Forward => div().absolute().top_0().bottom_0().left_0().w(px(1.)).bg(color::border()),
-                        PageTurnDirection::Backward => div().absolute().top_0().bottom_0().right_0().w(px(1.)).bg(color::border()),
-                    };
-                    div().relative().size_full().overflow_hidden()
-                        .child(div().absolute().top_0().left(px(frame.outgoing_x)).w_full().h_full().overflow_hidden()
-                            .bg(Theme::bg_body()).opacity(frame.outgoing_opacity).child(outgoing_spread))
-                        .child(div().absolute().top_0().left(px(frame.incoming_x)).w_full().h_full().overflow_hidden()
-                            .bg(Theme::bg_body()).opacity(frame.incoming_opacity).shadow(crate::design::shadow::plane())
-                            .child(current_spread).child(edge_line))
-                        .into_any_element()
-                } else {
-                    current_spread
-                }
-            }
+                },
+            },
         };
         let bounds_cell = self.body_bounds.clone();
         let weak_size = cx.weak_entity();
