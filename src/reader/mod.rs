@@ -179,6 +179,7 @@ impl ReaderView {
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
         self.page_anim.cancel();
+        self.scroll.cancel_glide();
         self.pending_last_page = false;
         self.selection.clear();
         self.hits.borrow_mut().clear();
@@ -191,6 +192,7 @@ impl ReaderView {
     pub fn set_typography(&mut self, typography: TypographyConfig, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
         self.page_anim.cancel();
+        self.scroll.cancel_glide();
         self.pending_last_page = false;
         self.selection.clear();
         self.dispatch(ReaderCommand::SetTypography(typography), cx);
@@ -333,6 +335,7 @@ impl ReaderView {
         self.selection.clear();
         self.current_anchor = None;
         self.pending_anchor = None;
+        self.scroll.cancel_glide();
         self.paged.invalidate();
         self.paged.page = 0;
         self.dispatch(ReaderCommand::GoToSpine(spine), cx);
@@ -367,7 +370,7 @@ impl ReaderView {
                 }
             }
             ViewMode::Scroll => {
-                if self.scroll.at_end() { self.next_chapter(cx); return; } else { self.scroll.scroll_pages(1.); }
+                if self.scroll.at_end() { self.next_chapter(cx); return; } else { self.scroll.glide_pages(1., Instant::now(), crate::phone::system().reduce_motion); }
             }
         }
         if paged { self.hits.borrow_mut().clear(); }
@@ -390,7 +393,7 @@ impl ReaderView {
                 }
             }
             ViewMode::Scroll => {
-                if self.scroll.at_start() { self.previous_chapter(cx); return; } else { self.scroll.scroll_pages(-1.); }
+                if self.scroll.at_start() { self.previous_chapter(cx); return; } else { self.scroll.glide_pages(-1., Instant::now(), crate::phone::system().reduce_motion); }
             }
         }
         if paged { self.hits.borrow_mut().clear(); }
@@ -416,8 +419,8 @@ impl ReaderView {
             "left" | "space" => self.previous_page(cx),
             "pagedown" => self.next_page(cx),
             "pageup" => self.previous_page(cx),
-            "down" if self.engine.snapshot().view_mode == ViewMode::Scroll => { self.scroll.scroll_lines(2.); cx.notify(); }
-            "up" if self.engine.snapshot().view_mode == ViewMode::Scroll => { self.scroll.scroll_lines(-2.); cx.notify(); }
+            "down" if self.engine.snapshot().view_mode == ViewMode::Scroll => { self.scroll.glide_lines(2., Instant::now(), crate::phone::system().reduce_motion); cx.notify(); }
+            "up" if self.engine.snapshot().view_mode == ViewMode::Scroll => { self.scroll.glide_lines(-2., Instant::now(), crate::phone::system().reduce_motion); cx.notify(); }
             _ => return,
         }
         cx.stop_propagation();
@@ -1070,6 +1073,11 @@ impl Render for ReaderView {
             popover.anchor = bounds;
         }
         let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        // a key's scroll slides a frame at a time, and each frame asks for the next
+        if !is_paged && self.scroll.step(Instant::now()) {
+            self.current_anchor = Some(self.reading_anchor());
+            window.request_animation_frame();
+        }
         if is_paged { self.hits.borrow_mut().clear(); } else { self.prune_scroll_hits(); }
         let turn = if is_paged {
             self.page_anim.sample(Instant::now(), crate::phone::system().reduce_motion)
@@ -1128,6 +1136,7 @@ impl Render for ReaderView {
                 let _ = weak_size.update(cx, |reader, cx| {
                     reader.page_anim.cancel();
                     if width_changed && reader.engine.snapshot().view_mode == ViewMode::Scroll {
+                        reader.scroll.cancel_glide();
                         reader.scroll.list.remeasure();
                     }
                     cx.notify();
@@ -1147,6 +1156,8 @@ impl Render for ReaderView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(|reader, _, _, cx| {
+                // the wheel (or a drag) has the list now: a glide on its way would fight it
+                reader.scroll.cancel_glide();
                 reader.current_anchor = Some(reader.reading_anchor());
                 cx.notify();
             }))
