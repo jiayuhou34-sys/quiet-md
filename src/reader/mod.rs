@@ -1,4 +1,5 @@
 mod content;
+pub(crate) mod cover;
 mod highlights;
 mod host;
 mod layout;

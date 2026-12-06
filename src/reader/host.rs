@@ -185,6 +185,29 @@ impl Workspace {
             }
         }
     }
+
+    pub(crate) fn book_card_cover(&self, e: &Entry, pad: f32, cx: Option<&mut Context<Self>>) -> Div {
+        let cover = self.store.file_path(&e.id).and_then(|p| match cx {
+            Some(cx) => crate::reader::cover::request_cover(&p, cx),
+            None => crate::reader::cover::peek_or_queue(&p),
+        });
+        let title = crate::settings::display_title(&e.title);
+        crate::reader::cover::render_card_cover(cover.as_ref(), &title, pad <= 14.)
+    }
+
+    pub(crate) fn book_list_icon(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let cover = self.store.file_path(&e.id).and_then(|p| crate::reader::cover::request_cover(&p, cx));
+        crate::reader::cover::render_list_thumb(cover.as_ref())
+    }
+
+    pub(crate) fn book_sidebar_icon(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let cover = self.store.file_path(&e.id).and_then(|p| crate::reader::cover::request_cover(&p, cx));
+        crate::reader::cover::render_sidebar_thumb(cover.as_ref(), crate::design::touch())
+    }
+
+    pub(crate) fn flush_book_covers(&self, cx: &mut Context<Self>) {
+        crate::reader::cover::flush_pending(cx);
+    }
 }
 
 #[cfg(test)]

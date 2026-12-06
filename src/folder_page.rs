@@ -1328,7 +1328,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .when_some(check, |d, c| d.child(c.mr(px(12.))))
-                            .child(entry_icon(e))
+                            .child(if e.meta.kind == crate::store::DocKind::Book { ws.book_list_icon(e, cx) } else { entry_icon(e) })
                             .child(div().min_w_0().text_size(px(15.)).line_height(px(22.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(ui_text(display_title(&e.title))))
                             .when(e.meta.pinned, |d| d.child(icon("pin-filled", 14., Theme::pinned()).ml(px(6.)))),
                     );
@@ -1378,6 +1378,7 @@ impl Workspace {
                     .into_any_element()
             }).collect();
             fetch_card_grids(cx);
+            workspace.flush_book_covers(cx);
             cards
         }))
         // The last row's own 16 plus 32 more: 48 below the cards at the end,
@@ -1401,11 +1402,11 @@ impl Workspace {
     /// in a folder that show one (`folder_card.rs`). `pad`: its margin.
     pub(crate) fn thumb_page(&self, e: &Entry, pad: f32) -> Div {
         let thumb = self.thumb(e);
-        self.thumb_page_with(e, &thumb, pad, 0., GRID_ROOM)
+        self.thumb_page_with(e, &thumb, pad, 0., GRID_ROOM, None)
     }
 
     /// `indent`: room before the title for 批量管理's checkbox; `h`: the card's height (a table file's grid is drawn to it).
-    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h: f32) -> Div {
+    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h: f32, cx: Option<&mut Context<Self>>) -> Div {
         if thumb.blocks.is_empty() && e.title.trim().is_empty() {
                 div()
                     .size_full()
@@ -1430,9 +1431,7 @@ impl Workspace {
                     return p.children(thumb.blocks.first().and_then(|b| thumb.grids.get(&b.id)).map(|g| g.element(bs::SCALE, h - pad - 28.)));
                 }
                 if e.meta.kind == crate::store::DocKind::Book {
-                    return p.child(div().flex_1().w_full().flex().flex_col().items_center().justify_center().gap(px(6.))
-                        .child(icon("file-text", 28., Theme::text_placeholder()))
-                        .child(div().text_size(px(11.)).text_color(Theme::text_placeholder()).child("EPUB")));
+                    return p.child(self.book_card_cover(e, pad, cx));
                 }
                 for (i, block) in thumb.blocks.iter().enumerate() {
                     let (mt, _) = bs::gap(&block.kind);
@@ -1455,7 +1454,7 @@ impl Workspace {
             let menu_on = self.row_menu.as_ref().is_some_and(|m| m.id == e.id);
             let check = self.card_check(e);
             // 批量管理: the title steps aside for the checkbox, which sits on its first line.
-            let page = self.thumb_page_with(e, &thumb, 18., if check.is_some() { CHECK_ROOM } else { 0. }, card_h);
+            let page = self.thumb_page_with(e, &thumb, 18., if check.is_some() { CHECK_ROOM } else { 0. }, card_h, Some(cx));
             let arm = e.id.clone();
             // Carried away as a paper: its place stays as an empty slot of the
             // card's shape (no page, no cover), so nothing half-shows through.

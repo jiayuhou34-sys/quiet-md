@@ -334,3 +334,124 @@ fn lru_cache_supports_update_remove_clear_and_default_capacity() {
     cache.clear();
     assert!(cache.is_empty());
 }
+
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR";
+const JPEG_MAGIC: &[u8] = b"\xFF\xD8\xFF\xE0\x00\x10JFIF";
+const WEBP_MAGIC: &[u8] = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
+const GIF_MAGIC: &[u8] = b"GIF89a\x01\x00\x01\x00";
+const BMP_MAGIC: &[u8] = b"BM\x36\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00";
+const SVG_MAGIC: &[u8] = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 150\"><rect width=\"100\" height=\"150\"/></svg>";
+
+#[test]
+fn sniff_image_media_type_recognizes_common_formats() {
+    assert_eq!(quiet_reader::sniff_image_media_type(PNG_MAGIC), Some("image/png"));
+    assert_eq!(quiet_reader::sniff_image_media_type(JPEG_MAGIC), Some("image/jpeg"));
+    assert_eq!(quiet_reader::sniff_image_media_type(WEBP_MAGIC), Some("image/webp"));
+    assert_eq!(quiet_reader::sniff_image_media_type(GIF_MAGIC), Some("image/gif"));
+    assert_eq!(quiet_reader::sniff_image_media_type(BMP_MAGIC), Some("image/bmp"));
+    assert_eq!(quiet_reader::sniff_image_media_type(SVG_MAGIC), Some("image/svg+xml"));
+    assert_eq!(quiet_reader::sniff_image_media_type(b"<html><body><svg></svg></body></html>"), None);
+    assert_eq!(quiet_reader::sniff_image_media_type(b"not-an-image"), None);
+}
+
+#[test]
+fn extract_cover_supports_epub3_and_fixes_mislabeled_mime() {
+    // Manifest erroneously labels PNG bytes as image/jpeg: magic sniffing must win.
+    let bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e3</dc:identifier><dc:title>EPUB3</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="ci" href="Images/front.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>hi</p></body></html>".to_vec()),
+        ("OEBPS/Images/front.jpg", PNG_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&bytes).expect("epub3 cover");
+    assert_eq!(cover.bytes, PNG_MAGIC);
+    assert_eq!(cover.media_type, "image/png");
+    let book = quiet_reader::EpubBook::open_bytes(bytes).unwrap();
+    assert_eq!(book.cover_bytes().unwrap().as_deref(), Some(PNG_MAGIC));
+}
+
+#[test]
+fn extract_cover_supports_epub2_meta_reversed_attrs_and_direct_href() {
+    // 2a: Reversed attribute order `content` before `name`.
+    let rev_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e2a</dc:identifier><dc:title>EPUB2A</dc:title><meta content="img-hero" name="cover"/></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="img-hero" href="art/hero.webp" media-type="image/webp"/></manifest><spine><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>hi</p></body></html>".to_vec()),
+        ("OEBPS/art/hero.webp", WEBP_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&rev_bytes).expect("epub2 reversed attrs cover");
+    assert_eq!(cover.bytes, WEBP_MAGIC);
+    assert_eq!(cover.media_type, "image/webp");
+
+    // 2b: Non-standard `<meta name="cover" content="Images/direct.jpg"/>` where content is href instead of id.
+    let href_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e2b</dc:identifier><dc:title>EPUB2B</dc:title><meta name="cover" content="Images/direct.jpg"/></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="i1" href="Images/direct.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>hi</p></body></html>".to_vec()),
+        ("OEBPS/Images/direct.jpg", JPEG_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&href_bytes).expect("epub2 direct href cover");
+    assert_eq!(cover.bytes, JPEG_MAGIC);
+    assert_eq!(cover.media_type, "image/jpeg");
+}
+
+#[test]
+fn extract_cover_supports_xhtml_svg_guide_and_first_spine_cover_pages() {
+    // 3a: OPF `<guide><reference type="cover" href="Text/cover.xhtml"/>` wrapping `<svg><image xlink:href="..."/>`.
+    let guide_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e3a</dc:identifier><dc:title>GuideSVG</dc:title></metadata><manifest><item id="p0" href="Text/cover.xhtml" media-type="application/xhtml+xml"/><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="Images/art.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="p0"/><itemref idref="c1"/></spine><guide><reference type="cover" title="Cover" href="Text/cover.xhtml"/></guide></package>"##.as_bytes().to_vec()),
+        ("OEBPS/Text/cover.xhtml", r##"<html xmlns="http://www.w3.org/1999/xhtml"><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 900"><image width="600" height="900" xlink:href="../Images/art.jpg"/></svg></body></html>"##.as_bytes().to_vec()),
+        ("OEBPS/Text/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>body</p></body></html>".to_vec()),
+        ("OEBPS/Images/art.jpg", JPEG_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&guide_bytes).expect("guide svg cover");
+    assert_eq!(cover.bytes, JPEG_MAGIC);
+    assert_eq!(cover.media_type, "image/jpeg");
+
+    // 3b: First spine `titlepage.xhtml` with `<img src="..."/>` (no guide, no meta, no cover-image property).
+    let spine_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e3b</dc:identifier><dc:title>SpineTitlepage</dc:title></metadata><manifest><item id="tp" href="titlepage.xhtml" media-type="application/xhtml+xml"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="img1" href="img/front.png" media-type="image/png"/></manifest><spine><itemref idref="tp"/><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/titlepage.xhtml", r##"<html xmlns="http://www.w3.org/1999/xhtml"><body><div><img src="img/front.png" alt="Cover"/></div></body></html>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>body</p></body></html>".to_vec()),
+        ("OEBPS/img/front.png", PNG_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&spine_bytes).expect("first spine titlepage cover");
+    assert_eq!(cover.bytes, PNG_MAGIC);
+    assert_eq!(cover.media_type, "image/png");
+}
+
+#[test]
+fn extract_cover_falls_back_to_manifest_name_and_returns_none_when_absent() {
+    // 4: Manifest fallback matching `cover` in id/href (case-insensitive).
+    let fallback_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e4</dc:identifier><dc:title>Fallback</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="fig1" href="Images/diagram.png" media-type="image/png"/><item id="bookCoverImg" href="Images/Book_Cover_HD.gif" media-type="image/gif"/></manifest><spine><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>body</p></body></html>".to_vec()),
+        ("OEBPS/Images/diagram.png", PNG_MAGIC.to_vec()),
+        ("OEBPS/Images/Book_Cover_HD.gif", GIF_MAGIC.to_vec()),
+    ]);
+    let cover = quiet_reader::extract_cover(&fallback_bytes).expect("manifest name fallback cover");
+    assert_eq!(cover.bytes, GIF_MAGIC);
+    assert_eq!(cover.media_type, "image/gif");
+
+    // 5: Coverless EPUB (only prose and an interior diagram) returns None safely.
+    let no_cover_bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container()),
+        ("OEBPS/package.opf", r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">e5</dc:identifier><dc:title>NoCover</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="fig1" href="Images/diagram.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/></spine></package>"##.as_bytes().to_vec()),
+        ("OEBPS/ch1.xhtml", b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>plain text only</p></body></html>".to_vec()),
+        ("OEBPS/Images/diagram.png", PNG_MAGIC.to_vec()),
+    ]);
+    assert_eq!(quiet_reader::extract_cover(&no_cover_bytes), None);
+    let book = quiet_reader::EpubBook::open_bytes(no_cover_bytes).unwrap();
+    assert_eq!(book.cover_bytes().unwrap(), None);
+    assert_eq!(quiet_reader::extract_cover(b"corrupt zip bytes"), None);
+}
