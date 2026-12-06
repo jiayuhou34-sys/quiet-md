@@ -296,9 +296,9 @@ impl Element for ReaderText {
     }
 }
 
-pub fn text_element(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: &HitMap) -> ReaderText {
+pub fn text_element(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: Option<&HitMap>) -> ReaderText {
     let styled = StyledText::new(display.text.clone()).with_runs(display.runs.clone());
-    let hit = Some(HitTarget { hits: hits.clone(), block, display_start, prefix: display.prefix, source_len });
+    let hit = hits.map(|hits| HitTarget { hits: hits.clone(), block, display_start, prefix: display.prefix, source_len });
     ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size, hit }
 }
 
@@ -317,7 +317,7 @@ pub fn inline_text(spans: &[InlineSpan], typography: &TypographyConfig) -> Reade
     ReaderText { text: styled, scripts: display.scripts.clone(), font_size: display.font_size, hit: None }
 }
 
-pub fn text_container(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: &HitMap) -> Div {
+pub fn text_container(display: &DisplayBlock, block: usize, display_start: usize, source_len: usize, hits: Option<&HitMap>) -> Div {
     let align = match display.align { TextAlign::Start | TextAlign::Justify => gpui::TextAlign::Left, TextAlign::Center => gpui::TextAlign::Center, TextAlign::End => gpui::TextAlign::Right };
     div().w_full().text_size(px(display.font_size)).line_height(px(display.line_height)).text_align(align).child(text_element(display, block, display_start, source_len, hits))
 }

@@ -2,6 +2,7 @@ mod content;
 mod highlights;
 mod host;
 mod layout;
+mod page_anim;
 mod paged;
 mod paged_view;
 mod popover;
@@ -29,14 +30,20 @@ pub use viewport::highlight_ink;
 use crate::design::{Button, ButtonSize, Segment, Segmented, color};
 use crate::editor_theme::Theme;
 use crate::input::{TextField, TextFieldEvent};
+use crate::reader::layout::{PagedLayout, ScrollLayout, scroll_layout};
+use crate::reader::page_anim::{OutgoingSpread, PageTurnController, PageTurnDirection};
+use crate::reader::paged::PageSlice;
+use crate::reader::paged_view::{MeasuredBlock, text_range_in};
 use gpui::{prelude::FluentBuilder, *};
-use quiet_reader::{Annotation, BlockKind, BookChapter, HighlightColor, InlineLink, NoteSyncConfig, ReaderCommand, ReaderEngine, ReaderEvent, TableBlock, TextAnchor, TypographyConfig, ViewMode};
+use quiet_reader::{Annotation, BlockKind, BookChapter, HighlightColor, InlineLink, NoteSyncConfig, ReaderCommand, ReaderEngine, ReaderEvent, TableBlock, TextAnchor, TocItem, TypographyConfig, ViewMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use web_time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReaderHostEvent {
@@ -65,7 +72,9 @@ pub struct ReaderView {
     hits: viewport::HitMap,
     images: RefCell<HashMap<String, Arc<Image>>>,
     compact: CompactSlots,
-    body_size: Rc<Cell<Option<(f32, f32)>>>,
+    body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    page_anim: PageTurnController,
+    pending_last_page: bool,
 }
 
 impl EventEmitter<ReaderHostEvent> for ReaderView {}
@@ -95,7 +104,9 @@ impl ReaderView {
             hits: Default::default(),
             images: Default::default(),
             compact: Default::default(),
-            body_size: Default::default(),
+            body_bounds: Default::default(),
+            page_anim: Default::default(),
+            pending_last_page: false,
         };
         reader.dispatch(ReaderCommand::SetTypography(viewport::typography_from_quiet()), cx);
         cx.spawn(async move |reader, cx| {
@@ -166,6 +177,8 @@ impl ReaderView {
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
+        self.page_anim.cancel();
+        self.pending_last_page = false;
         self.selection.clear();
         self.hits.borrow_mut().clear();
         self.dispatch(ReaderCommand::SetViewMode(mode), cx);
@@ -176,9 +189,12 @@ impl ReaderView {
 
     pub fn set_typography(&mut self, typography: TypographyConfig, cx: &mut Context<Self>) {
         let anchor = self.reading_anchor();
+        self.page_anim.cancel();
+        self.pending_last_page = false;
         self.selection.clear();
         self.dispatch(ReaderCommand::SetTypography(typography), cx);
         self.paged.invalidate();
+        self.scroll.list.remeasure();
         self.pending_anchor = Some(anchor.clone());
         self.restore_anchor(anchor);
         cx.notify();
@@ -245,7 +261,73 @@ impl ReaderView {
         }
     }
 
+    fn toc_title_for_spine(items: &[TocItem], spine: usize) -> Option<String> {
+        for item in items {
+            if item.spine_index == Some(spine) && !item.title.is_empty() { return Some(item.title.clone()); }
+            if let Some(found) = Self::toc_title_for_spine(&item.children, spine) { return Some(found); }
+        }
+        None
+    }
+
+    fn has_next_chapter(&self) -> bool {
+        let s = self.engine.snapshot();
+        s.current_spine + 1 < s.spine.len()
+    }
+
+    fn next_chapter_label(&self) -> Option<String> {
+        let s = self.engine.snapshot();
+        let next = s.current_spine + 1;
+        if next >= s.spine.len() { return None }
+        Some(Self::toc_title_for_spine(&s.toc, next).unwrap_or_default())
+    }
+
+    fn capture_outgoing_spread(&self) -> Option<OutgoingSpread> {
+        let chapter = self.current_chapter()?;
+        if self.paged.pages.is_empty() { return None }
+        Some(OutgoingSpread {
+            chapter,
+            pages: self.paged.pages.clone(),
+            measured: self.paged.measured.clone(),
+            spread: self.paged.group(),
+            layout: self.paged.layout,
+            next_chapter_title: self.next_chapter_label(),
+        })
+    }
+
+    fn body_size(&self, window: &Window, mode: ReaderChromeMode, safe: SafeAreaInsets) -> (f32, f32) {
+        if let Some(bounds) = self.body_bounds.get() {
+            return (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        }
+        let fallback_w: f32 = (window.viewport_size().width - px(safe.horizontal()) - px(if self.toc.open && mode == ReaderChromeMode::Desktop { 280. } else { 0. })).into();
+        let fallback_h: f32 = (window.viewport_size().height - px(88.)).into();
+        (fallback_w, fallback_h)
+    }
+
+    fn current_scroll_layout(&self, window: &Window) -> ScrollLayout {
+        let mode = layout::chrome_mode(window);
+        let (w, h) = self.body_size(window, mode, self.compact.safe_area);
+        scroll_layout(w, h)
+    }
+
     pub(crate) fn go_to_spine(&mut self, spine: usize, cx: &mut Context<Self>) {
+        self.page_anim.cancel();
+        self.pending_last_page = false;
+        self.go_to_spine_inner(spine, cx);
+    }
+
+    fn go_to_spine_turn(&mut self, spine: usize, direction: PageTurnDirection, land_on_last: bool, cx: &mut Context<Self>) {
+        if self.engine.snapshot().view_mode == ViewMode::Paged
+            && let Some(outgoing) = self.capture_outgoing_spread()
+        {
+            self.page_anim.start(direction, outgoing, Instant::now());
+        } else {
+            self.page_anim.cancel();
+        }
+        self.pending_last_page = land_on_last;
+        self.go_to_spine_inner(spine, cx);
+    }
+
+    fn go_to_spine_inner(&mut self, spine: usize, cx: &mut Context<Self>) {
         self.close_popover(cx);
         self.selection.clear();
         self.current_anchor = None;
@@ -257,20 +339,34 @@ impl ReaderView {
 
     fn next_chapter(&mut self, cx: &mut Context<Self>) {
         let next = self.engine.snapshot().current_spine + 1;
-        if next < self.engine.snapshot().spine.len() { self.go_to_spine(next, cx); }
+        if next < self.engine.snapshot().spine.len() {
+            self.go_to_spine_turn(next, PageTurnDirection::Forward, false, cx);
+        }
     }
 
     fn previous_chapter(&mut self, cx: &mut Context<Self>) {
-        if let Some(previous) = self.engine.snapshot().current_spine.checked_sub(1) { self.go_to_spine(previous, cx); }
+        if let Some(previous) = self.engine.snapshot().current_spine.checked_sub(1) {
+            let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+            self.go_to_spine_turn(previous, PageTurnDirection::Backward, paged, cx);
+        }
     }
 
     fn next_page(&mut self, cx: &mut Context<Self>) {
         let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        self.close_popover(cx);
         self.selection.clear();
         match self.engine.snapshot().view_mode {
-            ViewMode::Paged => if !self.paged.next() { self.next_chapter(cx); },
+            ViewMode::Paged => {
+                let outgoing = self.capture_outgoing_spread();
+                if self.paged.next() {
+                    if let Some(out) = outgoing { self.page_anim.start(PageTurnDirection::Forward, out, Instant::now()); }
+                } else {
+                    self.next_chapter(cx);
+                    return;
+                }
+            }
             ViewMode::Scroll => {
-                if self.scroll.at_end() { self.next_chapter(cx); } else { self.scroll.scroll_pages(1.); }
+                if self.scroll.at_end() { self.next_chapter(cx); return; } else { self.scroll.scroll_pages(1.); }
             }
         }
         if paged { self.hits.borrow_mut().clear(); }
@@ -280,11 +376,20 @@ impl ReaderView {
 
     fn previous_page(&mut self, cx: &mut Context<Self>) {
         let paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        self.close_popover(cx);
         self.selection.clear();
         match self.engine.snapshot().view_mode {
-            ViewMode::Paged => if !self.paged.previous() { self.previous_chapter(cx); },
+            ViewMode::Paged => {
+                let outgoing = self.capture_outgoing_spread();
+                if self.paged.previous() {
+                    if let Some(out) = outgoing { self.page_anim.start(PageTurnDirection::Backward, out, Instant::now()); }
+                } else {
+                    self.previous_chapter(cx);
+                    return;
+                }
+            }
             ViewMode::Scroll => {
-                if self.scroll.at_start() { self.previous_chapter(cx); } else { self.scroll.scroll_pages(-1.); }
+                if self.scroll.at_start() { self.previous_chapter(cx); return; } else { self.scroll.scroll_pages(-1.); }
             }
         }
         if paged { self.hits.borrow_mut().clear(); }
@@ -330,40 +435,147 @@ impl ReaderView {
 
     fn scroll_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(chapter) = self.current_chapter() else { return div().into_any_element() };
-        let width = self.engine.snapshot().typography.content_width;
+        let layout = self.current_scroll_layout(window);
+        let row = |child: Div| {
+            div().w_full().flex().justify_center().px(px(layout.pad_x))
+                .when(ix == 0, |d| d.pt(px(16.)))
+                .child(div().w_full().max_w(px(layout.content_width)).child(child))
+                .into_any_element()
+        };
         if ix == chapter.blocks.len() {
-            return div().w_full().max_w(px(width)).mx_auto().px(px(28.)).py(px(36.)).flex().justify_center()
-                .child(Button::outline("reader-next-chapter").label(crate::settings::tr("下一章", "Next Chapter")).icon_end("arrow-right")
-                    .on_click(cx.listener(|reader, _, _, cx| reader.next_chapter(cx))))
-                .into_any_element();
+            let end = if self.has_next_chapter() {
+                div().w_full().py(px(36.)).flex().justify_center()
+                    .child(Button::outline("reader-next-chapter").label(crate::settings::tr("下一章", "Next Chapter")).icon_end("arrow-right")
+                        .on_click(cx.listener(|reader, _, _, cx| reader.next_chapter(cx))))
+            } else {
+                div().w_full().py(px(36.)).flex().justify_center()
+                    .text_size(px(crate::design::G.text)).text_color(color::muted_foreground())
+                    .child(crate::settings::tr("已读完全书", "Finished reading"))
+            };
+            return row(end);
         }
-        div().w_full().max_w(px(width)).mx_auto().px(px(28.)).child(self.block_element(&chapter, ix, None, window, cx)).into_any_element()
+        row(self.block_element(&chapter, ix, None, layout.image_max_height, None, Some(&self.hits), window, cx))
     }
 
-    fn page_element(&self, chapter: &BookChapter, page: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn page_element(
+        &self,
+        chapter: &BookChapter,
+        pages: &[PageSlice],
+        measured: &[MeasuredBlock],
+        page: usize,
+        layout: PagedLayout,
+        hits: Option<&viewport::HitMap>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(slice) = pages.get(page) else { return div().size_full().into_any_element() };
         let typography = &self.engine.snapshot().typography;
-        let mut column = div().w_full().max_w(px(typography.content_width)).mx_auto().px(px(28.)).py(px(24.)).flex().flex_col();
-        for (ix, _) in chapter.blocks.iter().enumerate() {
-            if self.paged.text_range_on(page, ix).is_some() {
-                column = column.child(self.block_element(chapter, ix, Some(page), window, cx));
+        let mut column = div().size_full().px(px(layout.pad_x)).py(px(layout.pad_y)).flex().flex_col();
+        let mut trailing: Option<f32> = None;
+        let end_block = slice.end_block.min(chapter.blocks.len().saturating_sub(1));
+        for ix in slice.start_block..=end_block {
+            if let Some(range) = text_range_in(pages, measured, page, ix) {
+                let (gap_before, gap_after) = chapter.blocks.get(ix).map_or((0., 0.), |b| viewport::gap_for(b, typography));
+                let top_gap = trailing.map_or(0., |prev| prev.max(gap_before));
+                trailing = Some(gap_after);
+                column = column.child(self.block_element(chapter, ix, Some(range), layout.image_max_height, Some(top_gap), hits, window, cx));
             }
         }
         column.into_any_element()
     }
 
-    fn block_element(&self, chapter: &BookChapter, ix: usize, page: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn chapter_end_card(&self, next_chapter_title: Option<&str>, layout: PagedLayout, interactive: bool, cx: &mut Context<Self>) -> AnyElement {
+        let has_next = next_chapter_title.is_some();
+        let next_title = next_chapter_title.unwrap_or("").trim().to_string();
+        let heading = if has_next {
+            crate::settings::tr("本章已读完", "End of chapter")
+        } else {
+            crate::settings::tr("已读完全书", "Finished reading")
+        };
+        let mut card = div().max_w(px(320.)).px(px(28.)).py(px(24.)).rounded(px(crate::design::R + 2.))
+            .bg(color::muted()).flex().flex_col().items_center().gap(px(12.)).font_family(crate::theme::ui_family())
+            .child(div().w(px(32.)).h(px(2.)).rounded_full().bg(color::border()))
+            .child(div().text_size(px(crate::design::G.text)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(heading));
+        if has_next {
+            if !next_title.is_empty() {
+                card = card.child(div().text_size(px(crate::design::G.text_xs)).text_color(color::muted_foreground()).text_align(gpui::TextAlign::Center).child(next_title));
+            }
+            let btn_id = if interactive { "reader-paged-next-chapter" } else { "reader-paged-next-chapter-outgoing" };
+            let mut btn = Button::outline(btn_id).label(crate::settings::tr("下一章", "Next Chapter")).icon_end("arrow-right");
+            if interactive { btn = btn.on_click(cx.listener(|reader, _, _, cx| reader.next_chapter(cx))); }
+            card = card.child(div().pt(px(4.)).child(btn));
+        } else {
+            let book_title = self.title().to_string();
+            if !book_title.is_empty() {
+                card = card.child(div().text_size(px(crate::design::G.text_xs)).text_color(color::muted_foreground()).text_align(gpui::TextAlign::Center).child(format!("《{book_title}》")));
+            }
+        }
+        div().size_full().px(px(layout.pad_x)).py(px(layout.pad_y)).flex().items_center().justify_center().child(card).into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_spread(
+        &self,
+        chapter: &BookChapter,
+        pages: &[PageSlice],
+        measured: &[MeasuredBlock],
+        spread: Range<usize>,
+        layout: PagedLayout,
+        next_chapter_title: Option<&str>,
+        hits: Option<&viewport::HitMap>,
+        interactive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if layout.columns <= 1 {
+            let page = spread.start;
+            return div().size_full().overflow_hidden()
+                .child(self.page_element(chapter, pages, measured, page, layout, hits, window, cx))
+                .into_any_element();
+        }
+        let left_page = spread.start;
+        let right_page = spread.start + 1;
+        let left = self.page_element(chapter, pages, measured, left_page, layout, hits, window, cx);
+        let right = if right_page < spread.end {
+            self.page_element(chapter, pages, measured, right_page, layout, hits, window, cx)
+        } else {
+            self.chapter_end_card(next_chapter_title, layout, interactive, cx)
+        };
+        div().size_full().flex().items_stretch()
+            .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(left))
+            .child(div().w(px(layout.divider_width)).h_full().flex_none().py(px(layout.pad_y)).child(div().size_full().bg(color::border())))
+            .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(right))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn block_element(
+        &self,
+        chapter: &BookChapter,
+        ix: usize,
+        range: Option<Range<usize>>,
+        image_max_height: f32,
+        top_gap: Option<f32>,
+        hits: Option<&viewport::HitMap>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(block) = chapter.blocks.get(ix) else { return div() };
         let snapshot = self.engine.snapshot();
         let annotations: Vec<Annotation> = snapshot.annotations.iter().filter(|a| a.anchor.spine_href == chapter.href).cloned().collect();
         let typography = snapshot.typography.clone();
-        let selection = self.selection.anchor.clone();
-        let mut out = div().relative().w_full().flex_none().py(px(typography.paragraph_spacing / 2.));
+        let selection = if hits.is_some() { self.selection.anchor.clone() } else { None };
+        let mut out = div().relative().w_full().flex_none();
+        out = match top_gap {
+            Some(gap) => out.mt(px(gap)),
+            None => out.py(px(typography.paragraph_spacing / 2.)),
+        };
+        let badge_top = top_gap.map_or(typography.paragraph_spacing / 2. + 2., |_| 2.);
         match &block.kind {
             BlockKind::Heading(_) | BlockKind::Paragraph | BlockKind::Blockquote | BlockKind::ListItem { .. } | BlockKind::CodeBlock { .. } => {
-                let range = page.and_then(|page| self.paged.text_range_on(page, ix));
                 let display_start = range.as_ref().map_or(0, |r| r.start);
                 let display = viewport::display_block(block, ix, &typography, &annotations, selection.as_ref(), range);
-                let mut text = viewport::text_container(&display, ix, display_start, block.plain_text().len(), &self.hits);
+                let mut text = viewport::text_container(&display, ix, display_start, block.plain_text().len(), hits);
                 if matches!(block.kind, BlockKind::Heading(_)) { text = text.font_weight(FontWeight::SEMIBOLD); }
                 if matches!(block.kind, BlockKind::Blockquote) {
                     out = out.pl(px(16.)).border_l_1().border_color(Theme::quote_bar()).text_color(Theme::text_caption());
@@ -372,18 +584,20 @@ impl ReaderView {
                     out = out.px(px(14.)).py(px(12.)).rounded(px(crate::design::R - 4.)).bg(Theme::code_bg());
                 }
                 out = out.child(text);
-                let ids: Vec<String> = annotations.iter().filter(|a| !a.deleted && a.has_note() && a.anchor.end_block == ix).map(|a| a.id.clone()).collect();
-                if !ids.is_empty() {
-                    let color = annotations.iter().find(|a| ids.first() == Some(&a.id)).map_or(HighlightColor::Yellow, |a| a.color);
-                    let weak = cx.weak_entity();
-                    out = out.child(div().absolute().right(px(-24.)).top(px(typography.paragraph_spacing / 2. + 2.)).child(highlights::note_badge(ids.clone(), color, move |window, cx| {
-                        let ids = ids.clone();
-                        let _ = weak.update(cx, |reader, cx| reader.open_annotation_ids(ids, false, Some(window), cx));
-                    })));
+                if hits.is_some() {
+                    let ids: Vec<String> = annotations.iter().filter(|a| !a.deleted && a.has_note() && a.anchor.end_block == ix).map(|a| a.id.clone()).collect();
+                    if !ids.is_empty() {
+                        let color = annotations.iter().find(|a| ids.first() == Some(&a.id)).map_or(HighlightColor::Yellow, |a| a.color);
+                        let weak = cx.weak_entity();
+                        out = out.child(div().absolute().right(px(-24.)).top(px(badge_top)).child(highlights::note_badge(ids.clone(), color, move |window, cx| {
+                            let ids = ids.clone();
+                            let _ = weak.update(cx, |reader, cx| reader.open_annotation_ids(ids, false, Some(window), cx));
+                        })));
+                    }
                 }
             }
             BlockKind::Image { href, alt, caption } => {
-                let image = self.image(href).map(|source| img(source).w_full().max_h(px(380.)).object_fit(ObjectFit::Contain).into_any_element());
+                let image = self.image(href).map(|source| img(source).w_full().max_h(px(image_max_height)).object_fit(ObjectFit::Contain).into_any_element());
                 let missing = image.is_none();
                 out = out.child(div().w_full().flex().flex_col().items_center().gap(px(8.))
                     .children(image)
@@ -453,11 +667,22 @@ impl ReaderView {
         }
     }
 
+    fn try_edge_page_turn(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if self.engine.snapshot().view_mode != ViewMode::Paged { return }
+        if let Some(b) = self.body_bounds.get() {
+            if !b.contains(&at) || f32::from(b.size.width) <= 1. { return }
+            let x = f32::from(at.x - b.origin.x) / f32::from(b.size.width);
+            if x < 0.15 { self.previous_page(cx); } else if x > 0.85 { self.next_page(cx); }
+        } else {
+            let x = f32::from(at.x) / f32::from(window.viewport_size().width).max(1.);
+            if x < 0.15 { self.previous_page(cx); } else if x > 0.85 { self.next_page(cx); }
+        }
+    }
+
     fn on_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selection.dragging {
             if self.engine.snapshot().view_mode == ViewMode::Paged && viewport::hit_at(&self.hits, ev.position).is_none() {
-                let x = ev.position.x / window.viewport_size().width;
-                if x < 0.15 { self.previous_page(cx); } else if x > 0.85 { self.next_page(cx); }
+                self.try_edge_page_turn(ev.position, window, cx);
             }
             return;
         }
@@ -475,9 +700,8 @@ impl ReaderView {
                 self.follow_link(link, cx);
             }
             self.selection.clear();
-        } else if self.engine.snapshot().view_mode == ViewMode::Paged {
-            let x = ev.position.x / window.viewport_size().width;
-            if x < 0.15 { self.previous_page(cx); } else if x > 0.85 { self.next_page(cx); }
+        } else {
+            self.try_edge_page_turn(ev.position, window, cx);
         }
         cx.notify();
     }
@@ -659,15 +883,17 @@ impl ReaderView {
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight::MEDIUM).child(self.title().to_string()))
             .child(Segmented::new()
                 .child(Segment::new("reader-scroll-mode", crate::settings::tr("滚动", "Scroll")).selected(view_mode == ViewMode::Scroll)
-                    .on_click(cx.listener(|reader, _, _, cx| reader.set_view_mode(ViewMode::Scroll, cx))))
+                    .on_click(cx.listener(|reader, _, window, cx| { window.focus(&reader.focus, cx); reader.set_view_mode(ViewMode::Scroll, cx); })))
                 .child(Segment::new("reader-paged-mode", crate::settings::tr("分页", "Paged")).selected(view_mode == ViewMode::Paged)
-                    .on_click(cx.listener(|reader, _, _, cx| reader.set_view_mode(ViewMode::Paged, cx)))))
-            .child(Button::ghost("reader-font-smaller").sized(ButtonSize::Sm).label("A−").on_click(cx.listener(|reader, _, _, cx| {
+                    .on_click(cx.listener(|reader, _, window, cx| { window.focus(&reader.focus, cx); reader.set_view_mode(ViewMode::Paged, cx); }))))
+            .child(Button::ghost("reader-font-smaller").sized(ButtonSize::Sm).label("A−").on_click(cx.listener(|reader, _, window, cx| {
+                window.focus(&reader.focus, cx);
                 let mut typography = reader.engine.snapshot().typography.clone();
                 typography.font_size = (typography.font_size - 1.).max(10.);
                 reader.set_typography(typography, cx);
             })))
-            .child(Button::ghost("reader-font-larger").sized(ButtonSize::Sm).label("A+").on_click(cx.listener(|reader, _, _, cx| {
+            .child(Button::ghost("reader-font-larger").sized(ButtonSize::Sm).label("A+").on_click(cx.listener(|reader, _, window, cx| {
+                window.focus(&reader.focus, cx);
                 let mut typography = reader.engine.snapshot().typography.clone();
                 typography.font_size = (typography.font_size + 1.).min(40.);
                 reader.set_typography(typography, cx);
@@ -698,11 +924,11 @@ impl ReaderView {
     fn paged_footer(&self, cx: &mut Context<Self>) -> Div {
         let fraction = self.book_fraction();
         div().h(px(36.)).flex_none().flex().items_center().gap(px(12.)).px(px(16.)).border_t_1().border_color(color::border())
-            .child(Button::ghost("reader-page-prev").sized(ButtonSize::Xs).icon("chevron-left").on_click(cx.listener(|reader, _, _, cx| reader.previous_page(cx))))
+            .child(Button::ghost("reader-page-prev").sized(ButtonSize::Xs).icon("chevron-left").on_click(cx.listener(|reader, _, window, cx| { window.focus(&reader.focus, cx); reader.previous_page(cx); })))
             .child(div().text_size(px(crate::design::G.text_xs)).text_color(color::muted_foreground()).whitespace_nowrap()
                 .child(format!("{} {}/{} · {:.0}%", crate::settings::tr("本章", "Chapter"), self.paged.page_group(), self.paged.page_group_count(), fraction * 100.)))
             .child(div().flex_1().child(self.book_track(cx)))
-            .child(Button::ghost("reader-page-next").sized(ButtonSize::Xs).icon("chevron-right").on_click(cx.listener(|reader, _, _, cx| reader.next_page(cx))))
+            .child(Button::ghost("reader-page-next").sized(ButtonSize::Xs).icon("chevron-right").on_click(cx.listener(|reader, _, window, cx| { window.focus(&reader.focus, cx); reader.next_page(cx); })))
     }
 }
 
@@ -710,14 +936,17 @@ impl Render for ReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.compact.sync(window);
         let safe = self.compact.safe_area;
+        let (body_w, body_h) = self.body_size(window, mode, safe);
         if let Some(chapter) = self.current_chapter() {
             self.scroll.sync_chapter(&chapter);
             if self.engine.snapshot().view_mode == ViewMode::Paged {
-                let fallback_w: f32 = (window.viewport_size().width - px(safe.horizontal()) - px(if self.toc.open && mode == ReaderChromeMode::Desktop { 280. } else { 0. })).into();
-                let fallback_h: f32 = (window.viewport_size().height - px(88.)).into();
-                let (width, height) = self.body_size.get().unwrap_or((fallback_w, fallback_h));
                 let typography = self.engine.snapshot().typography.clone();
-                self.paged.reflow(&chapter, &typography, width, height, window);
+                self.paged.reflow(&chapter, &typography, body_w, body_h, window);
+                if self.pending_last_page {
+                    self.paged.go_to_last();
+                    self.pending_last_page = false;
+                    self.current_anchor = Some(self.paged.top_anchor(&chapter));
+                }
             }
             if let Some(anchor) = self.pending_anchor.take() { self.restore_anchor(anchor); }
         }
@@ -726,33 +955,94 @@ impl Render for ReaderView {
         {
             popover.anchor = bounds;
         }
-        if self.engine.snapshot().view_mode == ViewMode::Paged { self.hits.borrow_mut().clear(); } else { self.prune_scroll_hits(); }
+        let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
+        if is_paged { self.hits.borrow_mut().clear(); } else { self.prune_scroll_hits(); }
+        let anim_frame = if is_paged {
+            self.page_anim.sample(Instant::now(), body_w, crate::phone::system().reduce_motion)
+                .map(|(outgoing, frame)| (outgoing.clone(), frame))
+        } else {
+            self.page_anim.cancel();
+            None
+        };
+        if anim_frame.is_some() { window.request_animation_frame(); }
         let body_inner = match self.engine.snapshot().view_mode {
             ViewMode::Scroll => list(self.scroll.list.clone(), cx.processor(Self::scroll_item)).size_full().into_any_element(),
             ViewMode::Paged => {
-                let pages: Vec<usize> = self.paged.group().collect();
                 let chapter = self.current_chapter();
-                div().size_full().flex().items_start().gap(px(16.))
-                    .children(pages.into_iter().map(|page| {
-                        let content = chapter.as_ref().map(|chapter| self.page_element(chapter, page, window, cx));
-                        div().flex_1().min_w_0().h_full().overflow_hidden().children(content).into_any_element()
-                    })).into_any_element()
+                let next_label = self.next_chapter_label();
+                let current_spread = match &chapter {
+                    Some(chapter) => self.render_spread(
+                        chapter,
+                        &self.paged.pages,
+                        &self.paged.measured,
+                        self.paged.group(),
+                        self.paged.layout,
+                        next_label.as_deref(),
+                        Some(&self.hits),
+                        true,
+                        window,
+                        cx,
+                    ),
+                    None => div().size_full().into_any_element(),
+                };
+                if let Some((outgoing, frame)) = anim_frame {
+                    let outgoing_spread = self.render_spread(
+                        &outgoing.chapter,
+                        &outgoing.pages,
+                        &outgoing.measured,
+                        outgoing.spread.clone(),
+                        outgoing.layout,
+                        outgoing.next_chapter_title.as_deref(),
+                        None,
+                        false,
+                        window,
+                        cx,
+                    );
+                    let edge_line = match frame.direction {
+                        PageTurnDirection::Forward => div().absolute().top_0().bottom_0().left_0().w(px(1.)).bg(color::border()),
+                        PageTurnDirection::Backward => div().absolute().top_0().bottom_0().right_0().w(px(1.)).bg(color::border()),
+                    };
+                    div().relative().size_full().overflow_hidden()
+                        .child(div().absolute().top_0().left(px(frame.outgoing_x)).w_full().h_full().overflow_hidden()
+                            .bg(Theme::bg_body()).opacity(frame.outgoing_opacity).child(outgoing_spread))
+                        .child(div().absolute().top_0().left(px(frame.incoming_x)).w_full().h_full().overflow_hidden()
+                            .bg(Theme::bg_body()).opacity(frame.incoming_opacity).shadow(crate::design::shadow::plane())
+                            .child(current_spread).child(edge_line))
+                        .into_any_element()
+                } else {
+                    current_spread
+                }
             }
         };
-        let size_cell = self.body_size.clone();
+        let bounds_cell = self.body_bounds.clone();
         let weak_size = cx.weak_entity();
-        let is_paged = self.engine.snapshot().view_mode == ViewMode::Paged;
         let weak_anchor = cx.weak_entity();
         let hits_probe = self.hits.clone();
         let popover_probe = self.popover.as_ref()
             .filter(|p| p.anchor.size.width == px(0.) && p.anchor.size.height == px(0.))
             .map(|p| (p.ids.clone(), self.engine.snapshot().annotations.clone()));
         let size_probe = canvas(move |bounds, _, cx| {
-            let next = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let changed = size_cell.get().is_none_or(|(w, h)| (w - next.0).abs() > 1. || (h - next.1).abs() > 1.);
-            if changed {
-                size_cell.set(Some(next));
-                if is_paged { let _ = weak_size.update(cx, |_, cx| cx.notify()); }
+            let prev = bounds_cell.get();
+            let size_changed = prev.is_none_or(|p| {
+                (f32::from(p.size.width) - f32::from(bounds.size.width)).abs() > 1.
+                    || (f32::from(p.size.height) - f32::from(bounds.size.height)).abs() > 1.
+            });
+            let width_changed = prev.is_some_and(|p| (f32::from(p.size.width) - f32::from(bounds.size.width)).abs() > 1.);
+            let origin_changed = prev.is_none_or(|p| {
+                (f32::from(p.origin.x) - f32::from(bounds.origin.x)).abs() > 1.
+                    || (f32::from(p.origin.y) - f32::from(bounds.origin.y)).abs() > 1.
+            });
+            if size_changed || origin_changed {
+                bounds_cell.set(Some(bounds));
+            }
+            if size_changed {
+                let _ = weak_size.update(cx, |reader, cx| {
+                    reader.page_anim.cancel();
+                    if width_changed && reader.engine.snapshot().view_mode == ViewMode::Scroll {
+                        reader.scroll.list.remeasure();
+                    }
+                    cx.notify();
+                });
             }
         }, move |_, _, _, cx| {
             if let Some((ids, annotations)) = &popover_probe

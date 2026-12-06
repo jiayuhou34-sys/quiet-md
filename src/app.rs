@@ -2619,7 +2619,7 @@ impl Render for Workspace {
         let forced_update = crate::update::prompt(window, cx);
         let mode_menu = self.render_mode_menu(cx);
         let main = match self.view {
-            View::Doc if self.reader.is_some() => div().flex_1().min_w_0().h_full().flex().flex_col().children(self.reader.clone()).into_any_element(),
+            View::Doc if self.reader.is_some() => div().flex_1().min_w_0().min_h_0().h_full().flex().flex_col().children(self.reader.clone()).into_any_element(),
             View::Doc => div()
                 .flex_1()
                 .min_w_0()
@@ -2713,7 +2713,10 @@ impl Render for Workspace {
             // margins, the backlinks): the page has them again, its caret where it was (VS Code's editor
             // group, clicked after the Explorer).
             .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| {
-                if w.view == View::Doc && w.sidebar_keys(window, cx) && let Some(ed) = &w.editor { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
+                if w.view == View::Doc && w.sidebar_keys(window, cx) {
+                    if let Some(ed) = &w.editor { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
+                    else if let Some(r) = &w.reader { let f = r.focus_handle(cx); window.focus(&f, cx); }
+                }
             }))
             // Files from the Finder dropped on a folder's page are imported there.
             .when(matches!(self.view, View::Default | View::Folder), |d| d
