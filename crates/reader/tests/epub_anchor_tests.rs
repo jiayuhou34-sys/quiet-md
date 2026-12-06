@@ -168,7 +168,7 @@ fn converts_blocks_inline_styles_tables_images_and_footnotes() {
       <p>脚注<a epub:type="noteref" href="#fn1">1</a> <a href="ch2.xhtml#s">内链</a> <a href="https://example.com">外链</a></p>
       <aside epub:type="footnote" id="fn1"><p>脚注正文</p></aside>
     </body></html>"##;
-    let chapter = parse_xhtml_with_options(xhtml, "OEBPS/Text/ch1.xhtml", &XhtmlParseOptions { spine_index: 4, fallback_title: Some("备用".into()) }).unwrap();
+    let chapter = parse_xhtml_with_options(xhtml, "OEBPS/Text/ch1.xhtml", &XhtmlParseOptions { spine_index: 4, fallback_title: Some("备用".into()), ..Default::default() }).unwrap();
     assert_eq!(chapter.spine_index, 4);
     assert_eq!(chapter.title, "示例章");
     assert!(chapter.blocks.iter().enumerate().all(|(i, b)| b.index == i));
@@ -243,6 +243,62 @@ fn css_comments_at_rules_and_nested_style_text_are_handled() {
     assert_eq!(chapter.blocks[1].align, TextAlign::Justify);
     assert_eq!(chapter.blocks[2].align, TextAlign::End);
     assert_eq!(chapter.blocks[3].plain_text(), "甲乙");
+}
+
+#[test]
+fn a_descendant_selector_only_styles_what_sits_inside_its_ancestor() {
+    let xhtml = r##"<html><head><style>
+        p { text-align: justify; text-indent: 2em; }
+        .box p { text-align: center; }
+        .box > p { text-indent: 0em; }
+        .deep { text-align: right; }
+    </style></head><body>
+        <p>外面</p><div class="box"><p>里面</p><div><p class="deep">更里面</p></div></div>
+    </body></html>"##;
+    let chapter = parse_xhtml_to_blocks(xhtml, "ch.xhtml").unwrap();
+    // a paragraph outside the box keeps what `p` says, however the rules are ordered
+    assert_eq!(chapter.blocks[0].align, TextAlign::Justify);
+    assert_eq!(chapter.blocks[0].text_indent_em, 2.0);
+    // `.box p` reaches a paragraph nested in it, `.box > p` only the one directly under it
+    assert_eq!(chapter.blocks[1].align, TextAlign::Center);
+    assert_eq!(chapter.blocks[1].text_indent_em, 0.0);
+    assert_eq!(chapter.blocks[2].align, TextAlign::Center);
+    assert_eq!(chapter.blocks[2].text_indent_em, 2.0);
+}
+
+#[test]
+fn a_more_specific_rule_wins_over_a_later_general_one() {
+    let xhtml = r##"<html><head><style>
+        .center { text-align: center; }
+        p { text-align: justify; }
+    </style></head><body><p class="center">居中</p><p>正文</p></body></html>"##;
+    let chapter = parse_xhtml_to_blocks(xhtml, "ch.xhtml").unwrap();
+    assert_eq!(chapter.blocks[0].align, TextAlign::Center);
+    assert_eq!(chapter.blocks[1].align, TextAlign::Justify);
+}
+
+#[test]
+fn a_linked_stylesheet_turns_a_styled_title_paragraph_into_a_heading() {
+    let xhtml = r##"<html><head><title>章</title><link rel="stylesheet" href="../Styles/style.css"/><style>.own { text-align: center; }</style></head><body>
+        <p class="title"><span class="big"><span class="bold">第一章</span></span></p>
+        <p class="title"><span class="huge">目录</span></p>
+        <p class="body">正文第一段。</p>
+        <p class="boldline">加粗但和正文一样大</p>
+        <p class="big"><span class="bold">这是一段很长的文字，它虽然被设置得比正文更大并且整段加粗，但是它显然不是标题，而是一段引言或者导语，长度超过了标题应有的限度，所以它不应该被当成标题。</span></p>
+        <h1>真正的标题</h1>
+        <p class="own">居中</p>
+    </body></html>"##;
+    let css = ".title { margin: 1em 0 0 } .big { font-size: 1.125em } .huge { font-size: 1.66667em } .bold { font-weight: bold } .boldline { font-weight: bold } .body { text-indent: 2em }";
+    let chapter = parse_xhtml_with_options(xhtml, "OEBPS/Text/ch1.xhtml", &XhtmlParseOptions { stylesheets: vec![css.into()], ..Default::default() }).unwrap();
+    assert_eq!(chapter.blocks[0].kind, BlockKind::Heading(4));
+    assert!(chapter.blocks[0].spans.iter().all(|span| span.marks.bold));
+    assert_eq!(chapter.blocks[1].kind, BlockKind::Heading(2));
+    assert_eq!(chapter.blocks[2].kind, BlockKind::Paragraph);
+    assert_eq!(chapter.blocks[2].text_indent_em, 2.0);
+    assert_eq!(chapter.blocks[3].kind, BlockKind::Paragraph);
+    assert_eq!(chapter.blocks[4].kind, BlockKind::Paragraph);
+    assert_eq!(chapter.blocks[5].kind, BlockKind::Heading(1));
+    assert_eq!(chapter.blocks[6].align, TextAlign::Center);
 }
 
 fn chapter(blocks: &[&str]) -> BookChapter {

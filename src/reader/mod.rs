@@ -2,6 +2,7 @@ mod content;
 pub(crate) mod cover;
 mod highlights;
 mod host;
+mod images;
 mod layout;
 mod page_anim;
 mod paged;
@@ -29,6 +30,7 @@ pub use vfs_bridge::VfsBookFs;
 use crate::design::{Button, ButtonSize, Segment, Segmented, color};
 use crate::editor_theme::Theme;
 use crate::input::{TextField, TextFieldEvent};
+use crate::reader::images::{ImageBox, LoadedImage};
 use crate::reader::layout::{PagedLayout, ScrollLayout, scroll_layout};
 use crate::reader::page_anim::{OutgoingSpread, PageTurnController, PageTurnDirection, PageTurnFrame, compute_frame};
 use crate::reader::paged::PageSlice;
@@ -69,7 +71,7 @@ pub struct ReaderView {
     pending_anchor: Option<TextAnchor>,
     pending_annotation: Option<String>,
     hits: viewport::HitMap,
-    images: RefCell<HashMap<String, Arc<Image>>>,
+    images: RefCell<HashMap<String, Option<LoadedImage>>>,
     compact: CompactSlots,
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     page_anim: PageTurnController,
@@ -304,10 +306,11 @@ impl ReaderView {
         (fallback_w, fallback_h)
     }
 
-    fn current_scroll_layout(&self, window: &Window) -> ScrollLayout {
+    /// The scroll column, and the height of the area it scrolls in.
+    fn current_scroll_layout(&self, window: &Window) -> (ScrollLayout, f32) {
         let mode = layout::chrome_mode(window);
         let (w, h) = self.body_size(window, mode, self.compact.safe_area);
-        scroll_layout(w, h)
+        (scroll_layout(w, h), h)
     }
 
     pub(crate) fn go_to_spine(&mut self, spine: usize, cx: &mut Context<Self>) {
@@ -437,7 +440,8 @@ impl ReaderView {
 
     fn scroll_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(chapter) = self.current_chapter() else { return div().into_any_element() };
-        let layout = self.current_scroll_layout(window);
+        let (layout, body_h) = self.current_scroll_layout(window);
+        let area = images::scroll_box(&layout, body_h, images::is_image_only_chapter(&chapter));
         let row = |child: Div| {
             div().w_full().flex().justify_center().px(px(layout.pad_x))
                 .when(ix == 0, |d| d.pt(px(16.)))
@@ -456,7 +460,7 @@ impl ReaderView {
             };
             return row(end);
         }
-        row(self.block_element(&chapter, ix, None, layout.image_max_height, None, Some(&self.hits), window, cx))
+        row(self.block_element(&chapter, ix, None, area, None, Some(&self.hits), window, cx))
     }
 
     fn page_element(
@@ -472,6 +476,7 @@ impl ReaderView {
     ) -> AnyElement {
         let Some(slice) = pages.get(page) else { return div().size_full().into_any_element() };
         let typography = &self.engine.snapshot().typography;
+        let area = images::paged_box(&layout, images::is_image_only_chapter(chapter));
         let mut column = div().size_full().px(px(layout.pad_x)).py(px(layout.pad_y)).flex().flex_col();
         let mut trailing: Option<f32> = None;
         let end_block = slice.end_block.min(chapter.blocks.len().saturating_sub(1));
@@ -480,7 +485,7 @@ impl ReaderView {
                 let (gap_before, gap_after) = chapter.blocks.get(ix).map_or((0., 0.), |b| viewport::gap_for(b, typography));
                 let top_gap = trailing.map_or(0., |prev| prev.max(gap_before));
                 trailing = Some(gap_after);
-                column = column.child(self.block_element(chapter, ix, Some(range), layout.image_max_height, Some(top_gap), hits, window, cx));
+                column = column.child(self.block_element(chapter, ix, Some(range), area, Some(top_gap), hits, window, cx));
             }
         }
         column.into_any_element()
@@ -669,7 +674,7 @@ impl ReaderView {
         chapter: &BookChapter,
         ix: usize,
         range: Option<Range<usize>>,
-        image_max_height: f32,
+        area: ImageBox,
         top_gap: Option<f32>,
         hits: Option<&viewport::HitMap>,
         window: &mut Window,
@@ -712,11 +717,21 @@ impl ReaderView {
                 }
             }
             BlockKind::Image { href, alt, caption } => {
-                let image = self.image(href).map(|source| img(source).w_full().max_h(px(image_max_height)).object_fit(ObjectFit::Contain).into_any_element());
-                let missing = image.is_none();
+                let area = area.with_caption(caption.is_some());
+                let picture = match self.image(href) {
+                    Some(loaded) => {
+                        let alt = alt.clone();
+                        let element = match loaded.natural.and_then(|natural| images::display_size(natural, area)) {
+                            Some((width, height)) => img(loaded.image).w(px(width)).h(px(height)),
+                            None => img(loaded.image).w_full().max_h(px(area.max_height)).object_fit(ObjectFit::Contain),
+                        };
+                        // bytes that decode to nothing show what a missing image shows
+                        element.with_fallback(move || image_placeholder(&alt, area).into_any_element()).into_any_element()
+                    }
+                    None => image_placeholder(alt, area).into_any_element(),
+                };
                 out = out.child(div().w_full().flex().flex_col().items_center().gap(px(8.))
-                    .children(image)
-                    .when(missing, |d| d.child(div().text_color(Theme::text_caption()).child(alt.clone())))
+                    .child(picture)
                     .children(caption.as_ref().map(|c| div().text_size(px(13.)).text_color(Theme::text_caption()).child(c.clone()))));
             }
             BlockKind::Table(table) => out = out.child(self.table(table)),
@@ -741,24 +756,36 @@ impl ReaderView {
         root
     }
 
-    fn image(&self, href: &str) -> Option<Arc<Image>> {
-        if let Some(image) = self.images.borrow().get(href) { return Some(image.clone()); }
-        let bytes = self.engine.book()?.read_resource(href).ok()?;
-        let extension = PathBuf::from(href).extension()?.to_string_lossy().to_ascii_lowercase();
-        let format = match extension.as_str() {
-            "png" => ImageFormat::Png,
-            "jpg" | "jpeg" => ImageFormat::Jpeg,
-            "webp" => ImageFormat::Webp,
-            "gif" => ImageFormat::Gif,
-            "svg" => ImageFormat::Svg,
-            "bmp" => ImageFormat::Bmp,
-            "tif" | "tiff" => ImageFormat::Tiff,
-            "ico" => ImageFormat::Ico,
-            _ => ImageFormat::Png,
+    /// The pixel size of every image in `chapter`, read once so that the page break is
+    /// measured against the same box the page draws.
+    fn image_sizes(&self, chapter: &BookChapter) -> HashMap<String, Option<(f32, f32)>> {
+        chapter.blocks.iter().filter_map(|block| match &block.kind {
+            BlockKind::Image { href, .. } => Some((href.clone(), self.image(href).and_then(|loaded| loaded.natural))),
+            _ => None,
+        }).collect()
+    }
+
+    /// The image `href` points at, read once per chapter. A miss is remembered too, so that a
+    /// broken image is not looked up (and logged) again on every frame.
+    fn image(&self, href: &str) -> Option<LoadedImage> {
+        if let Some(cached) = self.images.borrow().get(href) { return cached.clone(); }
+        self.engine.book()?; // no book open yet: nothing to read, and nothing to remember
+        let loaded = self.load_image(href);
+        self.images.borrow_mut().insert(href.to_string(), loaded.clone());
+        loaded
+    }
+
+    fn load_image(&self, href: &str) -> Option<LoadedImage> {
+        let bytes = match self.engine.book()?.read_resource(href) {
+            Ok(bytes) => bytes,
+            Err(error) => { log::warn!("reader: image {href} is not in the book: {error}"); return None; }
         };
-        let image = Arc::new(Image::from_bytes(format, bytes));
-        self.images.borrow_mut().insert(href.to_string(), image.clone());
-        Some(image)
+        let Some((format, sized)) = images::resolve_format(&bytes, href) else {
+            log::warn!("reader: image {href} is in a format that cannot be drawn ({} bytes)", bytes.len());
+            return None;
+        };
+        let natural = sized.and_then(|format| images::probe_dimensions(&bytes, format));
+        Some(LoadedImage { image: Arc::new(Image::from_bytes(format, bytes)), natural })
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1061,6 +1088,14 @@ impl ReaderView {
     }
 }
 
+/// What stands in for an image that cannot be drawn: its alt text, or a plain notice.
+fn image_placeholder(alt: &str, area: ImageBox) -> Div {
+    let text = if alt.trim().is_empty() { crate::settings::tr("图片无法显示", "Image unavailable") } else { alt };
+    div().w_full().max_w(px(area.width)).px(px(12.)).py(px(14.)).border_1().border_color(Theme::line_divider()).rounded(px(crate::design::R - 4.))
+        .text_size(px(13.)).text_color(Theme::text_caption()).text_align(gpui::TextAlign::Center)
+        .child(text.to_string())
+}
+
 impl Render for ReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.compact.sync(window);
@@ -1070,7 +1105,7 @@ impl Render for ReaderView {
             self.scroll.sync_chapter(&chapter);
             if self.engine.snapshot().view_mode == ViewMode::Paged {
                 let typography = self.engine.snapshot().typography.clone();
-                self.paged.reflow(&chapter, &typography, body_w, body_h, window);
+                self.paged.reflow(&chapter, &typography, body_w, body_h, &self.image_sizes(&chapter), window);
                 if self.pending_last_page {
                     self.paged.go_to_last();
                     self.pending_last_page = false;

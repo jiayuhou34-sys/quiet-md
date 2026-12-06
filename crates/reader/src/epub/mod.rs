@@ -26,6 +26,8 @@ pub struct CoverImage {
 
 /// Default number of parsed chapters kept hot in memory.
 pub const DEFAULT_CHAPTER_CACHE_CAPACITY: usize = 5;
+/// A stylesheet larger than this is not parsed: it can only be a print or a fixed-layout sheet.
+const MAX_STYLESHEET_BYTES: usize = 512 * 1024;
 
 /// Trait for caching parsed [`BookChapter`]s by spine index.
 pub trait ChapterCache: Send + Sync {
@@ -199,6 +201,17 @@ impl EpubBook {
         find(&self.toc, spine_index).or_else(|| Some(self.spine[spine_index].idref.clone()))
     }
 
+    /// The CSS the chapter links to, read from the archive: a book's headings and body are
+    /// mostly styled from there rather than from an inline `<style>`.
+    fn chapter_stylesheets(&self, chapter_href: &str, xhtml: &str) -> Vec<String> {
+        stylesheet_hrefs(xhtml).into_iter().filter_map(|href| {
+            let bytes = [normalize_path(chapter_href, &href), normalize_path(&self.package_dir, &href), normalize_path("", &href)]
+                .into_iter()
+                .find_map(|candidate| self.book.read_resource_bytes(format!("/{candidate}")).ok())?;
+            (bytes.len() <= MAX_STYLESHEET_BYTES).then(|| String::from_utf8_lossy(&bytes).into_owned())
+        }).collect()
+    }
+
     fn resource_candidates(&self, href: &str) -> Vec<String> {
         let path = href.split('#').next().unwrap_or(href).split('?').next().unwrap_or(href).trim();
         let mut candidates = Vec::new();
@@ -238,7 +251,7 @@ impl EpubReader for EpubBook {
             .and_then(|entry| entry.manifest_entry())
             .ok_or_else(|| ReaderError::EpubParse(format!("unresolved spine idref {:?}", item.idref)))?;
         let xhtml = entry.read_str().map_err(|e| ReaderError::EpubParse(format!("failed to read {}: {e}", item.href)))?;
-        let options = XhtmlParseOptions { spine_index, fallback_title: self.fallback_title(spine_index) };
+        let options = XhtmlParseOptions { spine_index, fallback_title: self.fallback_title(spine_index), stylesheets: self.chapter_stylesheets(&item.href, &xhtml) };
         let chapter = Arc::new(parse_xhtml_with_options(&xhtml, &item.href, &options)?);
         self.cache.put(spine_index, Arc::clone(&chapter));
         self.current_spine = spine_index;
@@ -409,6 +422,41 @@ fn try_image_resource(book: &Epub, base: &str, package_dir: &str, href: &str, de
     let mt = declared_mt.map(str::to_string).or_else(|| manifest_media_type(book, &resolved));
     let media_type = resolve_media_type(&bytes, mt.as_deref(), Some(&resolved))?;
     Some((resolved, CoverImage { bytes, media_type }))
+}
+
+fn stylesheet_hrefs(xhtml: &str) -> Vec<String> {
+    let mut reader = XmlReader::from_str(xhtml);
+    reader.config_mut().check_end_names = false;
+    let mut buf = Vec::new();
+    let mut hrefs = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(XmlEvent::Start(e)) | Ok(XmlEvent::Empty(e)) => {
+                let raw_name = e.name();
+                let local = std::str::from_utf8(raw_name.as_ref()).unwrap_or("")
+                    .rsplit(':').next().unwrap_or("").to_ascii_lowercase();
+                if local == "link" {
+                    let mut rel = String::new();
+                    let mut href = String::new();
+                    for attr in e.attributes().flatten() {
+                        let key = std::str::from_utf8(attr.key.as_ref()).unwrap_or("").to_ascii_lowercase();
+                        if let Ok(value) = attr.unescape_value() {
+                            if key == "rel" { rel = value.trim().to_ascii_lowercase(); }
+                            if key == "href" { href = value.trim().to_string(); }
+                        }
+                    }
+                    let linked = rel.split_whitespace().any(|token| token == "stylesheet");
+                    if linked && !href.is_empty() && !href.contains("://") && !href.to_ascii_lowercase().starts_with("data:") {
+                        hrefs.push(href);
+                    }
+                }
+            }
+            Ok(XmlEvent::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    hrefs
 }
 
 fn extract_image_hrefs_from_xhtml(xhtml: &str) -> Vec<String> {

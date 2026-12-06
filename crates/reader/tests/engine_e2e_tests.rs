@@ -591,3 +591,37 @@ fn e2e_open_book_auto_pulls_external_note_edits_and_go_to_anchor_heals_shifted_o
     assert!(pos.anchor.start_utf8 > 0);
     assert_eq!(pos.anchor.exact_quote, "土地财政");
 }
+
+#[test]
+fn e2e_a_stylesheet_linked_from_the_archive_styles_a_chapter_title() {
+    use quiet_reader::{BlockKind, EpubBook, EpubReader};
+
+    let container = r##"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"##;
+    let opf = r##"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">quiet-css-001</dc:identifier><dc:title>样式书</dc:title></metadata>
+        <manifest>
+            <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+            <item id="css" href="Styles/style.css" media-type="text/css"/>
+        </manifest>
+        <spine><itemref idref="ch1"/></spine>
+    </package>"##;
+    let ch1 = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title><link href="../Styles/style.css" rel="stylesheet" type="text/css"/></head><body>
+        <p class="calibre_7"><span class="calibre4"><span class="bold">Chapter_1</span></span></p>
+        <p class="calibre_9">正文第一段。</p>
+    </body></html>"##;
+    let css = ".calibre4 { font-size: 1.125em } .bold { font-weight: bold } .calibre_9 { text-indent: 2em }";
+    let bytes = epub_zip(vec![
+        ("mimetype", b"application/epub+zip".to_vec()),
+        ("META-INF/container.xml", container.as_bytes().to_vec()),
+        ("OEBPS/package.opf", opf.as_bytes().to_vec()),
+        ("OEBPS/Text/ch1.xhtml", ch1.as_bytes().to_vec()),
+        ("OEBPS/Styles/style.css", css.as_bytes().to_vec()),
+    ]);
+
+    let mut book = EpubBook::open_bytes(bytes).unwrap();
+    let chapter = book.load_chapter(0).unwrap();
+    assert_eq!(chapter.blocks[0].kind, BlockKind::Heading(4));
+    assert!(chapter.blocks[0].spans.iter().all(|span| span.marks.bold));
+    assert_eq!(chapter.blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(chapter.blocks[1].text_indent_em, 2.0);
+}

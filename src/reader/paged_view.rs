@@ -1,8 +1,10 @@
+use crate::reader::images;
 use crate::reader::layout::{PagedLayout, desired_paged_columns, paged_layout, resolve_paged_columns};
 use crate::reader::paged::{BlockLayout, PageSlice, compute_pages, page_containing};
 use crate::reader::viewport::{block_metrics, display_block, gap_for, is_atomic, measure_text};
 use gpui::Window;
 use quiet_reader::{BlockKind, BookChapter, TextAnchor, TypographyConfig};
+use std::collections::HashMap;
 use std::ops::Range;
 
 #[derive(Clone, Debug)]
@@ -37,15 +39,20 @@ pub fn text_range_in(pages: &[PageSlice], measured: &[MeasuredBlock], page: usiz
     Some(start..end)
 }
 
-fn measure_chapter(chapter: &BookChapter, typography: &TypographyConfig, layout: PagedLayout, window: &Window) -> (Vec<MeasuredBlock>, Vec<PageSlice>) {
+fn measure_chapter(chapter: &BookChapter, typography: &TypographyConfig, layout: PagedLayout, sizes: &HashMap<String, Option<(f32, f32)>>, window: &Window) -> (Vec<MeasuredBlock>, Vec<PageSlice>) {
     let width = layout.text_width;
     let page_height = layout.page_height;
+    let cover = images::is_image_only_chapter(chapter);
     let measured: Vec<MeasuredBlock> = chapter.blocks.iter().enumerate().map(|(ix, block)| {
         let (_, line_height, _, _) = block_metrics(block, typography);
         let (gap_before, gap_after) = gap_for(block, typography);
         if is_atomic(block) {
             let height = match &block.kind {
-                BlockKind::Image { caption, .. } => (layout.image_max_height + if caption.is_some() { 26. } else { 0. }).min(page_height),
+                BlockKind::Image { href, caption, .. } => {
+                    let area = images::paged_box(&layout, cover).with_caption(caption.is_some());
+                    let drawn = sizes.get(href).copied().flatten().and_then(|natural| images::display_size(natural, area)).map_or(layout.image_max_height, |(_, height)| height);
+                    (drawn + if caption.is_some() { images::CAPTION_HEIGHT } else { 0. }).min(page_height)
+                }
                 BlockKind::Table(table) => ((table.headers.len() + table.rows.len()).max(1) as f32 * (line_height + 16.) + 4.).min(page_height),
                 BlockKind::Divider => 25.,
                 _ => line_height,
@@ -73,7 +80,7 @@ fn measure_chapter(chapter: &BookChapter, typography: &TypographyConfig, layout:
 impl PagedViewport {
     pub fn invalidate(&mut self) { self.key = None; }
 
-    pub fn reflow(&mut self, chapter: &BookChapter, typography: &TypographyConfig, viewport_width: f32, viewport_height: f32, window: &Window) {
+    pub fn reflow(&mut self, chapter: &BookChapter, typography: &TypographyConfig, viewport_width: f32, viewport_height: f32, sizes: &HashMap<String, Option<(f32, f32)>>, window: &Window) {
         let vw = viewport_width.max(240.);
         let vh = viewport_height.max(200.);
         let key = ReflowKey { href: chapter.href.clone(), width: vw.to_bits(), height: vh.to_bits(), typography: typography.clone() };
@@ -82,11 +89,11 @@ impl PagedViewport {
         let anchor = preserve.then(|| self.top_anchor(chapter));
         let initial_cols = desired_paged_columns(vw);
         let initial_layout = paged_layout(vw, vh, initial_cols);
-        let (measured, pages) = measure_chapter(chapter, typography, initial_layout, window);
+        let (measured, pages) = measure_chapter(chapter, typography, initial_layout, sizes, window);
         let resolved_cols = resolve_paged_columns(vw, pages.len());
         let (layout, measured, pages) = if resolved_cols != initial_layout.columns {
             let single_layout = paged_layout(vw, vh, resolved_cols);
-            let (m, p) = measure_chapter(chapter, typography, single_layout, window);
+            let (m, p) = measure_chapter(chapter, typography, single_layout, sizes, window);
             (single_layout, m, p)
         } else {
             (initial_layout, measured, pages)

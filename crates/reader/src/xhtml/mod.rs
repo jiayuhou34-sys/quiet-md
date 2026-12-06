@@ -13,10 +13,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Optional context supplied when parsing an EPUB spine XHTML document.
+/// The longest a block can be and still read as a title rather than a paragraph.
+const HEADING_TEXT_MAX_CHARS: usize = 60;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct XhtmlParseOptions {
     pub spine_index: usize,
     pub fallback_title: Option<String>,
+    /// The CSS of the stylesheets the document links to, in the order it links them. A book's
+    /// headings and body are mostly styled from there rather than from an inline `<style>`.
+    pub stylesheets: Vec<String>,
 }
 
 /// Parse an EPUB spine XHTML document into a structured [`BookChapter`].
@@ -33,8 +39,14 @@ pub fn parse_xhtml_with_options(xhtml: &str, spine_href: &str, opts: &XhtmlParse
         rules: Vec::new(),
         footnote_roots: HashSet::new(),
         blocks: Vec::new(),
+        parents: HashMap::new(),
     };
+    collect_parents(&dom.document, &mut parser.parents);
+    // what the document links to first, then its own `<style>`: specificity settles a
+    // conflict between them, file order a tie
+    for css in &opts.stylesheets { parse_css_rules(&strip_css_comments(css), &mut parser.rules); }
     collect_styles(&dom.document, &mut parser.rules);
+    parser.rules.sort_by_key(|rule| specificity(&rule.selector));
     let mut footnotes = Vec::new();
     collect_footnotes(&body, &mut footnotes);
     parser.footnote_roots = footnotes.iter().map(|(_, node)| node_key(node)).collect();
@@ -72,6 +84,8 @@ struct Style {
     italic: Option<bool>,
     underline: Option<bool>,
     strike: Option<bool>,
+    /// `font-size` as a multiple of the body size.
+    size: Option<f32>,
 }
 
 impl Style {
@@ -82,6 +96,7 @@ impl Style {
         if other.italic.is_some() { self.italic = other.italic; }
         if other.underline.is_some() { self.underline = other.underline; }
         if other.strike.is_some() { self.strike = other.strike; }
+        if other.size.is_some() { self.size = other.size; }
     }
 }
 
@@ -103,6 +118,7 @@ struct Parser<'a> {
     rules: Vec<CssRule>,
     footnote_roots: HashSet<usize>,
     blocks: Vec<BookBlock>,
+    parents: HashMap<usize, Handle>,
 }
 
 impl Parser<'_> {
@@ -184,6 +200,10 @@ impl Parser<'_> {
         trim_spans(&mut spans);
         if !spans.is_empty() {
             let style = self.style(node);
+            let kind = match kind {
+                BlockKind::Paragraph => self.heading_for(node, &spans).unwrap_or(BlockKind::Paragraph),
+                other => other,
+            };
             self.push(BookBlock {
                 index: 0,
                 dom_path: path.to_string(),
@@ -195,6 +215,33 @@ impl Parser<'_> {
             });
         }
         self.nested_images(node, path);
+    }
+
+    /// The largest `font-size` the block's own text is set in, as a multiple of the body size:
+    /// its own, and that of the spans it wraps. An emphasis tag the book enlarges
+    /// (`b { font-size: 1.1em }`) says nothing about a title.
+    fn text_scale(&self, node: &Handle) -> f32 {
+        fn walk(parser: &Parser<'_>, node: &Handle, scale: &mut f32) {
+            for child in node.children.borrow().iter() {
+                if !matches!(tag_name(child), Some("span" | "font")) { continue; }
+                if let Some(size) = parser.style(child).size { *scale = scale.max(size); }
+                walk(parser, child, scale);
+            }
+        }
+        let mut scale = self.style(node).size.unwrap_or(1.0);
+        walk(self, node, &mut scale);
+        scale
+    }
+
+    /// What a paragraph set larger than the body reads as. Calibre and most hand-made EPUBs
+    /// style a chapter title as a `<p>` instead of an `<h1>`, and drawn as body text it cannot
+    /// be told from the text under it. A long block stays a paragraph however large it is set.
+    fn heading_for(&self, node: &Handle, spans: &[InlineSpan]) -> Option<BlockKind> {
+        if spans.iter().map(|span| span.text.trim().chars().count()).sum::<usize>() > HEADING_TEXT_MAX_CHARS { return None; }
+        let scale = self.text_scale(node);
+        let all_bold = spans.iter().all(|span| span.marks.bold);
+        let level = if scale >= 1.6 { 2 } else if scale >= 1.4 { 3 } else if scale >= 1.2 || (scale > 1.0 && all_bold) { 4 } else { return None };
+        Some(BlockKind::Heading(level))
     }
 
     fn code_block(&mut self, node: &Handle, path: &str) {
@@ -355,7 +402,7 @@ impl Parser<'_> {
     fn style(&self, node: &Handle) -> Style {
         let mut style = Style::default();
         for rule in &self.rules {
-            if selector_matches(&rule.selector, node) { style.apply(&rule.style); }
+            if selector_matches(&rule.selector, node, &self.parents) { style.apply(&rule.style); }
         }
         if let Some(inline) = attribute(node, "style") { style.apply(&parse_style(&inline)); }
         style
@@ -371,10 +418,11 @@ fn flush_inline(spans: &mut Vec<InlineSpan>, parser: &mut Parser<'_>, node: &Han
     trim_spans(spans);
     if spans.is_empty() { return; }
     let style = parser.style(node);
+    let kind = if quote { BlockKind::Blockquote } else { parser.heading_for(node, spans).unwrap_or(BlockKind::Paragraph) };
     parser.push(BookBlock {
         index: 0,
         dom_path: path.to_string(),
-        kind: if quote { BlockKind::Blockquote } else { BlockKind::Paragraph },
+        kind,
         align: style.align.unwrap_or_default(),
         text_indent_em: style.indent.unwrap_or(0.0),
         spans: std::mem::take(spans),
@@ -538,6 +586,11 @@ fn parse_style(css: &str) -> Style {
                 style.indent = value.strip_suffix("em").and_then(|v| v.trim().parse::<f32>().ok())
                     .or_else(|| value.strip_suffix("px").and_then(|v| v.trim().parse::<f32>().ok()).map(|v| v / 16.0));
             }
+            "font-size" => {
+                style.size = value.strip_suffix("em").and_then(|v| v.trim().parse::<f32>().ok())
+                    .or_else(|| value.strip_suffix('%').and_then(|v| v.trim().parse::<f32>().ok()).map(|v| v / 100.0))
+                    .filter(|size| (0.1..=10.0).contains(size));
+            }
             "font-weight" => {
                 style.bold = Some(value == "bold" || value == "bolder" || value.parse::<u32>().is_ok_and(|v| v >= 600));
             }
@@ -617,16 +670,63 @@ fn matching_css_brace(css: &str, open: usize) -> Option<usize> {
     None
 }
 
-fn selector_matches(selector: &str, node: &Handle) -> bool {
-    let selector = selector.split([' ', '>']).rfind(|s| !s.is_empty()).unwrap_or(selector);
-    let (selector, id) = selector.split_once('#').map_or((selector, None), |(s, id)| (s, Some(id)));
-    if let Some(id) = id {
-        return attribute(node, "id").as_deref() == Some(id) && (selector.is_empty() || tag_name(node) == Some(selector));
+/// Whether `selector` names `node`. A descendant selector holds only for the element it names:
+/// `.juzhong1 p` styles the paragraphs inside that box, not every paragraph in the book.
+fn selector_matches(selector: &str, node: &Handle, parents: &HashMap<usize, Handle>) -> bool {
+    let mut chain: Vec<(&str, bool)> = Vec::new();
+    let mut direct = false;
+    for token in selector.split_whitespace() {
+        if token == ">" { direct = true; continue; }
+        chain.push((token, direct));
+        direct = false;
     }
-    let (tag, classes) = selector.split_once('.').map_or((selector, ""), |(tag, classes)| (tag, classes));
+    // a compound's flag says how it reaches the one before it, so the subject's own flag
+    // governs the first step up and has to outlive the pop
+    let Some((compound, mut direct)) = chain.pop() else { return false };
+    if !compound_matches(compound, node) { return false; }
+    let mut current = node.clone();
+    for (compound, above) in chain.into_iter().rev() {
+        loop {
+            let Some(parent) = parents.get(&node_key(&current)).cloned() else { return false };
+            if compound_matches(compound, &parent) { current = parent; break; }
+            if direct { return false; }
+            current = parent;
+        }
+        direct = above;
+    }
+    true
+}
+
+/// Whether one compound selector (a tag, classes, an id) names `node`.
+fn compound_matches(compound: &str, node: &Handle) -> bool {
+    let (compound, id) = compound.split_once('#').map_or((compound, None), |(s, id)| (s, Some(id)));
+    if let Some(id) = id {
+        return attribute(node, "id").as_deref() == Some(id) && (compound.is_empty() || tag_name(node) == Some(compound));
+    }
+    let (tag, classes) = compound.split_once('.').map_or((compound, ""), |(tag, classes)| (tag, classes));
     if !tag.is_empty() && tag != "*" && tag_name(node) != Some(tag) { return false; }
     let actual = attribute(node, "class").unwrap_or_default();
     classes.split('.').filter(|c| !c.is_empty()).all(|class| actual.split_whitespace().any(|c| c == class))
+}
+
+/// Every node's parent, by node key: what a descendant selector walks up.
+fn collect_parents(node: &Handle, parents: &mut HashMap<usize, Handle>) {
+    for child in node.children.borrow().iter() {
+        parents.insert(node_key(child), node.clone());
+        collect_parents(child, parents);
+    }
+}
+
+/// CSS settles a conflict by specificity first and file order second; sorting the rules once
+/// makes applying them in order give the same answer.
+fn specificity(selector: &str) -> (u32, u32, u32) {
+    let (mut ids, mut classes, mut tags) = (0, 0, 0);
+    for compound in selector.split_whitespace().filter(|token| *token != ">") {
+        ids += compound.matches('#').count() as u32;
+        classes += (compound.matches('.').count() + compound.matches('[').count() + compound.matches(':').count()) as u32;
+        if compound.starts_with(|c: char| c.is_ascii_alphabetic()) { tags += 1; }
+    }
+    (ids, classes, tags)
 }
 
 fn collect_footnotes(node: &Handle, out: &mut Vec<(String, Handle)>) {
